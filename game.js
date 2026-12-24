@@ -2,7 +2,8 @@
 // Rules only, no I/O. Methods take `now` (ms).
 const crypto = require('node:crypto');
 
-const GRID = { w: 20, h: 28, floors: 3 };
+// The map starts as 0..20 x 0..28 and may grow this far, e.g. into the garden.
+const GRID = { x0: -60, y0: -60, x1: 80, y1: 88, floors: 3 };
 // Mini games a room can be given. `mix` draws a different one each time.
 const GAMES = ['wires', 'card', 'download', 'rocks', 'trash', 'calibrate', 'simon', 'wipe', 'switches', 'numbers', 'slider', 'memory', 'hold',
   'pairs', 'math', 'plants', 'maze', 'colors', 'screws', 'odd', 'order'];
@@ -98,12 +99,12 @@ class Game {
       const id = int(o?.id, 1, 1e9);
       if (ids.has(id)) fail('err_plan');
       ids.add(id);
-      return { id, floor: int(o.floor, 0, GRID.floors - 1), x: int(o.x, 0, GRID.w - 1), y: int(o.y, 0, GRID.h - 1) };
+      return { id, floor: int(o.floor, 0, GRID.floors - 1), x: int(o.x, GRID.x0, GRID.x1 - 1), y: int(o.y, GRID.y0, GRID.y1 - 1) };
     };
     const roomIds = new Set();
     this.rooms = rooms.map((r) => {
       const at = place(r, roomIds);
-      return { ...at, w: int(r.w, 1, GRID.w - at.x), h: int(r.h, 1, GRID.h - at.y), name: text(r.name, 20) || '?' };
+      return { ...at, w: int(r.w, 1, GRID.x1 - at.x), h: int(r.h, 1, GRID.y1 - at.y), name: text(r.name, 20) || '?' };
     });
     const ids = new Set();
     const codes = new Set();
@@ -158,8 +159,8 @@ class Game {
   // Where a player says they are, in grid squares. Only the location map shows it.
   setPosition(p, pos) {
     if (![pos?.floor, pos?.x, pos?.y].every(Number.isFinite)) return;
-    const clamp = (v, hi) => Math.min(hi, Math.max(0, v));
-    p.pos = { floor: clamp(Math.round(pos.floor), GRID.floors - 1), x: clamp(pos.x, GRID.w), y: clamp(pos.y, GRID.h) };
+    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    p.pos = { floor: clamp(Math.round(pos.floor), 0, GRID.floors - 1), x: clamp(pos.x, GRID.x0, GRID.x1), y: clamp(pos.y, GRID.y0, GRID.y1) };
   }
 
   // Every station once; rooms set to `mix` may come up again with another game.
