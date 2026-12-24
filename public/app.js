@@ -5,7 +5,7 @@ const store = new URLSearchParams(location.search).has('test') ? sessionStorage 
 let lang = store.getItem('mw_lang') || (navigator.language.startsWith('de') ? 'de' : 'en');
 let token = store.getItem('mw_token');
 let photo = store.getItem('mw_photo');
-let ws, state = null, floor = 0, selected = null, draft = null, reporting = false, taskRoom = null;
+let ws, state = null, floor = 0, selected = null, draft = null, reporting = false, jokerLock = false;
 let wasAlive = true, bannerKey = '';
 const photos = new Map();
 
@@ -55,34 +55,60 @@ function connect() {
       const first = !state;
       state = m.state;
       // The host's phone remembers the house for the next time.
-      if (first && state.you.host && state.phase === 'lobby' && !state.rooms.length) {
-        const saved = JSON.parse(store.getItem('mw_plan') || '[]');
-        if (saved.length) send({ type: 'plan', rooms: saved });
+      if (first && state.you.host && state.phase === 'lobby' && !state.rooms.length && !state.stations.length) restorePlan();
+      if (state.you.host && state.phase === 'lobby' && (state.rooms.length || state.stations.length)) {
+        store.setItem('mw_plan', JSON.stringify({ rooms: state.rooms, stations: state.stations }));
       }
-      if (state.you.host && state.phase === 'lobby' && state.rooms.length) store.setItem('mw_plan', JSON.stringify(state.rooms));
       render();
+      effects();
     }
   };
 }
 
 // ---------- floor plan ----------
-function drawPlan(node, floorsNode, rooms, mark) {
-  const floors = [...new Set([0, ...rooms.map((r) => r.floor)])];
+let mode = 'rooms';   // what a touch on the editor does: draw rooms or place tasks
+let brush = 'mix';    // task type that gets placed next
+let picked = null;    // selected station
+let moving = null;    // station being dragged
+
+const inRoom = (s) => (r) => r.floor === s.floor && s.x >= r.x && s.x < r.x + r.w && s.y >= r.y && s.y < r.y + r.h;
+const roomOf = (s, rooms = state.rooms) => rooms.findLast(inRoom(s))?.name ?? t('outside');
+const stationById = (id) => state.stations.find((s) => s.id === id);
+const savePlan = (rooms, stations) => send({ type: 'plan', rooms, stations });
+
+function restorePlan() {
+  const saved = JSON.parse(store.getItem('mw_plan') || 'null');
+  if (!saved) return;
+  // Plans saved by the first version had one task per room.
+  if (Array.isArray(saved)) {
+    savePlan(saved, saved.filter((r) => r.task !== 'none').map((r) => ({
+      id: r.id, floor: r.floor, x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2), task: r.task, text: r.text, code: r.code,
+    })));
+  } else savePlan(saved.rooms, saved.stations);
+}
+
+function drawPlan(node, floorsNode, markStation) {
+  const { rooms, stations } = state;
+  const floors = [...new Set([0, ...rooms.map((r) => r.floor), ...stations.map((s) => s.floor)])].sort();
   if (node.id === 'editor' && state.you.host) floors.splice(0, floors.length, 0, 1, 2);
   if (!floors.includes(floor)) floor = 0;
   fill(floorsNode, [floors, floor], () => floors.length < 2 ? [] : floors.map((f) => el('button', {
     textContent: `${t('floor')} ${f}`, className: f === floor ? 'on' : '',
-    onclick: () => { floor = f; selected = null; render(); },
+    onclick: () => { floor = f; selected = picked = null; render(); },
   })));
   const items = [];
   for (const r of [...rooms.filter((r) => r.floor === floor), ...(draft ? [draft] : [])]) {
-    items.push(svg('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.2, class: `room ${mark(r)}` }));
-    if (r.name) items.push(svg('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 + 0.3 }, r.name.slice(0, Math.max(3, r.w * 2))));
+    items.push(svg('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.2, class: `room ${node.id === 'editor' && r.id === selected ? 'sel' : ''}` }));
+    if (r.name) items.push(svg('text', { x: r.x + 0.3, y: r.y + 1, class: 'name' }, r.name.slice(0, Math.max(3, r.w * 2))));
+  }
+  for (let s of stations.filter((s) => s.floor === floor)) {
+    if (moving?.id === s.id) s = moving;
+    items.push(svg('circle', { cx: s.x + 0.5, cy: s.y + 0.5, r: 1, class: `station ${markStation(s)}` }));
+    items.push(svg('text', { x: s.x + 0.5, y: s.y + 1, class: 'icon' }, ICONS[s.task]));
   }
   node.replaceChildren(...items);
 }
 
-const savePlan = (rooms) => send({ type: 'plan', rooms });
 let dragFrom = null;
 function cell(e) {
   const box = $('editor').getBoundingClientRect();
@@ -90,38 +116,58 @@ function cell(e) {
   return { x: clamp(((e.clientX - box.left) / box.width) * 20, 19), y: clamp(((e.clientY - box.top) / box.height) * 28, 27) };
 }
 const span = (a, b) => ({ floor, x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x) + 1, h: Math.abs(a.y - b.y) + 1 });
+const stationAt = (c) => state.stations.findLast((s) => s.floor === floor && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1);
+const nextId = (list) => Math.max(0, ...list.map((o) => o.id)) + 1;
+
 $('editor').onpointerdown = (e) => {
   if (!state?.you.host) return;
   dragFrom = cell(e);
+  if (mode === 'tasks') { const hit = stationAt(dragFrom); moving = hit ? { ...hit } : null; }
   $('editor').setPointerCapture(e.pointerId);
 };
 $('editor').onpointermove = (e) => {
   if (!dragFrom) return;
-  const d = span(dragFrom, cell(e));
-  draft = d.w > 1 || d.h > 1 ? d : null;
+  if (mode === 'tasks') {
+    if (moving) Object.assign(moving, cell(e));
+  } else {
+    const d = span(dragFrom, cell(e));
+    draft = d.w > 1 || d.h > 1 ? d : null;
+  }
   render();
 };
 $('editor').onpointerup = (e) => {
   if (!dragFrom) return;
-  const d = span(dragFrom, cell(e));
-  dragFrom = draft = null;
-  if (d.w < 2 && d.h < 2) { // a tap selects
-    const hit = state.rooms.findLast((r) => r.floor === floor && d.x >= r.x && d.x < r.x + r.w && d.y >= r.y && d.y < r.y + r.h);
-    selected = hit?.id ?? null;
+  const end = cell(e);
+  const d = span(dragFrom, end);
+  const held = moving;
+  dragFrom = draft = moving = null;
+  if (mode === 'tasks') {
+    if (held) {
+      picked = held.id;
+      savePlan(state.rooms, state.stations.map((s) => (s.id === held.id ? { ...s, x: end.x, y: end.y } : s)));
+    } else {
+      picked = nextId(state.stations);
+      savePlan(state.rooms, [...state.stations, { id: picked, floor, ...end, task: brush, text: '' }]);
+    }
+  } else if (d.w < 2 && d.h < 2) { // a tap selects
+    selected = state.rooms.findLast(inRoom({ floor, ...end }))?.id ?? null;
   } else {
-    const id = Math.max(0, ...state.rooms.map((r) => r.id)) + 1;
-    const kinds = ['numbers', 'wires', 'slider', 'memory', 'hold'];
-    selected = id;
-    savePlan([...state.rooms, { ...d, id, name: `${t('room')} ${id}`, task: kinds[(id - 1) % kinds.length], text: '' }]);
+    selected = nextId(state.rooms);
+    savePlan([...state.rooms, { ...d, id: selected, name: `${t('room')} ${selected}` }], state.stations);
   }
   render();
 };
-$('editor').onpointercancel = () => { dragFrom = draft = null; render(); };
-const editRoom = (changes) => savePlan(state.rooms.map((r) => (r.id === selected ? { ...r, ...changes } : r)));
+$('editor').onpointercancel = () => { dragFrom = draft = moving = null; render(); };
+
+const editRoom = (changes) => savePlan(state.rooms.map((r) => (r.id === selected ? { ...r, ...changes } : r)), state.stations);
+const editStation = (changes) => savePlan(state.rooms, state.stations.map((s) => (s.id === picked ? { ...s, ...changes } : s)));
 $('roomName').onchange = () => editRoom({ name: $('roomName').value });
-$('roomTask').onchange = () => editRoom({ task: $('roomTask').value });
-$('roomText').onchange = () => editRoom({ text: $('roomText').value });
-$('roomDelete').onclick = () => { savePlan(state.rooms.filter((r) => r.id !== selected)); selected = null; };
+$('roomDelete').onclick = () => { savePlan(state.rooms.filter((r) => r.id !== selected), state.stations); selected = null; };
+$('stationTask').onchange = () => editStation({ task: $('stationTask').value });
+$('stationText').onchange = () => editStation({ text: $('stationText').value });
+$('stationDelete').onclick = () => { savePlan(state.rooms, state.stations.filter((s) => s.id !== picked)); picked = null; };
+$('modeRooms').onclick = () => { mode = 'rooms'; picked = null; render(); };
+$('modeTasks').onclick = () => { mode = 'tasks'; selected = null; render(); };
 
 // ---------- screens ----------
 function applyLanguage() {
@@ -129,8 +175,8 @@ function applyLanguage() {
   $('lang').textContent = lang === 'de' ? 'EN' : 'DE';
   for (const n of document.querySelectorAll('[data-t]')) n.textContent = t(n.dataset.t);
   for (const n of document.querySelectorAll('[data-ph]')) n.placeholder = t(n.dataset.ph);
-  fill($('roomTask'), 'tasks', () => ['none', 'numbers', 'wires', 'slider', 'memory', 'hold', 'custom']
-    .map((k) => el('option', { value: k, textContent: t(`task_${k}`) })));
+  fill($('stationTask'), 'tasks', () => Object.keys(ICONS)
+    .map((k) => el('option', { value: k, textContent: `${ICONS[k]} ${t(`task_${k}`)}` })));
 }
 
 function render() {
@@ -139,6 +185,7 @@ function render() {
   $('lobby').hidden = phase !== 'lobby';
   $('play').hidden = !state || phase === 'lobby';
   $('meeting').hidden = phase !== 'meeting';
+  if (phase !== 'play') { $('effect').hidden = true; jokerLock = false; }
   if (!state || phase !== 'play') closeTask();
   if (!state) { $('banner').hidden = true; return; }
   if (phase === 'lobby') { renderLobby(); wasAlive = true; bannerKey = ''; $('banner').hidden = true; return; }
@@ -148,19 +195,29 @@ function render() {
 }
 
 function renderLobby() {
-  const { you, players, rooms, settings } = state;
+  const { you, players, settings } = state;
   fill($('players'), [players, photos.size], () => players.map((p) =>
     el('li', { className: p.connected ? '' : 'off' }, face(p.id), `${p.host ? '👑 ' : ''}${p.name}`)));
-  $('editHint').textContent = t(you.host ? 'edit_hint' : 'view_hint');
+  $('editTools').hidden = !you.host;
+  $('editHint').textContent = t(!you.host ? 'view_hint' : mode === 'rooms' ? 'edit_hint' : 'place_hint');
   $('editor').classList.toggle('editable', you.host);
-  drawPlan($('editor'), $('lobbyFloors'), rooms, (r) => `${r.task !== 'none' ? 'task' : ''} ${r.id === selected ? 'sel' : ''}`);
-  const room = you.host && rooms.find((r) => r.id === selected);
+  $('modeRooms').className = mode === 'rooms' ? 'on' : '';
+  $('modeTasks').className = mode === 'tasks' ? 'on' : '';
+  drawPlan($('editor'), $('lobbyFloors'), (s) => (s.id === picked ? 'sel' : ''));
+  fill($('palette'), [brush, mode, you.host], () => (mode !== 'tasks' || !you.host ? [] : Object.keys(ICONS).map((k) => el('button', {
+    textContent: ICONS[k], title: t(`task_${k}`), className: k === brush ? 'on' : '',
+    onclick: () => { brush = k; toast(t(`task_${k}`)); render(); },
+  }))));
+  const room = you.host && mode === 'rooms' && state.rooms.find((r) => r.id === selected);
   $('roomPanel').hidden = !room;
-  if (room) {
-    for (const [id, value] of [['roomName', room.name], ['roomTask', room.task], ['roomText', room.text]]) {
+  if (room && document.activeElement !== $('roomName')) $('roomName').value = room.name;
+  const station = you.host && mode === 'tasks' && stationById(picked);
+  $('stationPanel').hidden = !station;
+  if (station) {
+    for (const [id, value] of [['stationTask', station.task], ['stationText', station.text]]) {
       if (document.activeElement !== $(id)) $(id).value = value;
     }
-    $('roomText').hidden = room.task !== 'custom';
+    $('stationText').hidden = station.task !== 'custom';
   }
   $('hostOnly').hidden = !you.host;
   $('wait').hidden = you.host;
@@ -171,25 +228,27 @@ function renderLobby() {
   }))));
   for (const [k, v] of Object.entries(settings)) if (document.activeElement !== $(`set_${k}`)) $(`set_${k}`).value = v;
   if (you.host) {
-    fill($('notes'), rooms, () => rooms.filter((r) => r.task !== 'none').map((r) =>
-      el('li', {}, el('b', {}, r.code ?? ''), ` · ${r.name}`)));
+    fill($('notes'), [state.stations, state.rooms], () => state.stations.map((s) =>
+      el('li', {}, el('b', {}, s.code ?? ''), ` · ${ICONS[s.task]} ${roomOf(s)} (${t('floor')} ${s.floor})`)));
   }
 }
 
 function renderPlay() {
-  const { you, players, rooms, sabotage } = state;
+  const { you, players, sabotage, locked } = state;
   const mole = you.role === 'mole';
   $('role').textContent = t(`role_${you.role}`);
   $('roleText').textContent = t(you.alive ? `text_${you.role}` : 'ghost');
   $('progress').value = state.progress;
-  const open = new Set(you.tasks.filter((x) => !x.done).map((x) => x.room));
-  const name = (id) => rooms.find((r) => r.id === id)?.name;
+  $('percent').textContent = `${Math.round(state.progress * 100)} %`;
+  $('play').className = you.role;
+  const open = new Set(you.tasks.filter((x) => !x.done).map((x) => x.station));
   $('alarm').hidden = !sabotage;
-  if (sabotage) $('alarm').textContent = t('alarm', { room: name(sabotage.room), s: secs(sabotage.left) });
-  drawPlan($('map'), $('playFloors'), rooms, (r) => (sabotage?.room === r.id ? 'alarm-room' : open.has(r.id) ? 'task' : ''));
-  fill($('tasks'), you.tasks, () => you.tasks.map((x) => {
-    const r = rooms.find((q) => q.id === x.room);
-    return el('li', { className: x.done ? 'done' : '' }, `${x.done ? '✅' : '🔸'} ${r.name} (${t('floor')} ${r.floor}) · ${t(`task_${r.task}`)}`);
+  if (sabotage) $('alarm').textContent = t('alarm', { room: roomOf(stationById(sabotage.station)), s: secs(sabotage.left) });
+  drawPlan($('map'), $('playFloors'), (s) => (sabotage?.station === s.id ? 'alarm-room' : locked.includes(s.id) ? 'locked' : open.has(s.id) ? 'task' : ''));
+  fill($('tasks'), [you.tasks, locked, state.stations], () => you.tasks.map((x) => {
+    const s = stationById(x.station);
+    return el('li', { className: x.done ? 'done' : '' }, el('span', { className: 'task-icon' }, x.done ? '✅' : locked.includes(x.station) ? '🔒' : ICONS[x.kind]),
+      el('span', {}, el('b', {}, roomOf(s)), el('small', {}, `${t(`task_${x.kind}`)} · ${t('floor')} ${s.floor}`)));
   }));
   $('moleBox').hidden = !mole || !you.alive;
   const targets = players.filter((p) => p.alive && p.id !== you.id && p.role !== 'mole');
@@ -199,15 +258,44 @@ function renderPlay() {
   })));
   $('sabotage').textContent = you.sabotageIn ? t('sabotage_wait', { s: secs(you.sabotageIn) }) : t('sabotage');
   $('sabotage').disabled = you.sabotageIn > 0 || !!sabotage;
+  fill($('jokers'), [you.jokers, secs(you.jokerIn), jokerLock, state.stations, state.rooms], () => [
+    ...you.jokers.map((j) => el('button', {
+      disabled: you.jokerIn > 0,
+      onclick: () => {
+        if (j === 'lock') { jokerLock = !jokerLock; render(); } else send({ type: 'joker', name: j });
+      },
+    }, el('b', {}, `${t(`joker_${j}`)}${you.jokerIn ? ` (${secs(you.jokerIn)})` : ''}`), el('small', {}, t(`joker_${j}_info`)))),
+    ...(jokerLock && you.jokers.includes('lock') && !you.jokerIn ? state.stations.map((s) => el('button', {
+      className: 'pick', textContent: `🔒 ${ICONS[s.task]} ${roomOf(s)}`,
+      onclick: () => { jokerLock = false; send({ type: 'joker', name: 'lock', station: s.id }); },
+    })) : []),
+  ]);
+  renderEffect();
   $('report').hidden = !you.alive;
+  $('report').disabled = state.silent > 0;
   const others = reporting && you.alive ? players.filter((p) => p.id !== you.id && !p.out) : [];
   fill($('bodies'), others.map((p) => p.id), () => others.length ? [el('b', {}, t('who')), ...others.map((p) => el('button', {
     textContent: p.name, onclick: () => { reporting = false; send({ type: 'report', id: p.id }); },
   }))] : []);
   $('meetingBtn').hidden = !you.alive || !you.meetings;
-  $('meetingBtn').disabled = !!sabotage;
-  if (you.active && you.active !== taskRoom) openTask(rooms.find((r) => r.id === you.active));
-  if (!you.active) closeTask();
+  $('meetingBtn').disabled = !!sabotage || state.silent > 0;
+  $('silent').hidden = !state.silent || !you.alive;
+  $('silent').textContent = t('silent', { s: secs(state.silent) });
+  if (you.active !== null && you.active !== taskKey) openTask(you.active);
+  if (you.active === null) closeTask();
+}
+
+// Eyes shut / freeze: covers the phones of everyone who is still in the game.
+function renderEffect() {
+  const { you, effect } = state;
+  const hit = effect && you.alive && you.role === 'crew';
+  if (hit && $('effect').hidden) { jingle([200, 150, 200]); navigator.vibrate?.(500); }
+  $('effect').hidden = !hit;
+  if (hit) {
+    $('effectIcon').textContent = effect.kind === 'eyes' ? '🙈' : '🥶';
+    $('effectText').textContent = t(`effect_${effect.kind}`);
+    $('effectLeft').textContent = secs(effect.left);
+  }
 }
 
 function renderMeeting() {
@@ -227,6 +315,7 @@ function renderMeeting() {
 }
 
 function banner(id, title, body, button, action) {
+  $('banner').className = 'overlay';
   $('banner').hidden = false;
   $('bannerFace').hidden = !photos.has(id);
   $('bannerFace').src = photos.get(id) ?? '';
@@ -258,81 +347,80 @@ function renderBanner() {
       navigator.vibrate?.(600);
       banner(you.id, t('struck'), t('struck_text'), t('close'), () => { bannerKey = ''; $('banner').hidden = true; });
     }
-    if (bannerKey !== 'struck') $('banner').hidden = true;
+    if (bannerKey !== 'struck' && bannerKey !== 'reveal') $('banner').hidden = true;
   }
 }
 
 // ---------- tasks ----------
+let taskKey = null;
 function closeTask() {
-  taskRoom = null;
+  taskKey = null;
   $('task').hidden = true;
   $('taskBody').replaceChildren();
 }
-const finish = () => setTimeout(() => send({ type: 'done' }), 300);
-const random = (n) => Math.floor(Math.random() * n);
-const mixed = (list) => list.map((v) => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map((p) => p[1]);
-const GAMES = {
-  numbers(box) {
-    let next = 1;
-    box.append(el('p', {}, t('how_numbers')), el('div', { className: 'pad' }, ...mixed([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).map((n) =>
-      el('button', { textContent: n, onclick: (e) => {
-        if (n !== next) return;
-        e.target.disabled = true;
-        if (next++ === 12) finish();
-      } }))));
-  },
-  wires(box) {
-    const colours = ['#e5484d', '#3e8ef7', '#4cc38a', '#f5d90a', '#c46ef2'];
-    let pick = null, solved = 0;
-    const make = (c, side) => el('button', { textContent: '━━', style: `background:${c};color:#111`, onclick: (e) => {
-      const b = e.currentTarget;
-      if (side === 0) { pick?.b.classList.remove('on'); pick = { c, b }; b.classList.add('on'); return; }
-      if (pick?.c !== c) return;
-      b.disabled = pick.b.disabled = true;
-      pick.b.classList.remove('on');
-      pick = null;
-      if (++solved === colours.length) finish();
-    } });
-    const left = mixed(colours), right = mixed(colours);
-    box.append(el('p', {}, t('how_wires')), el('div', { className: 'wires' }, ...left.flatMap((c, i) => [make(c, 0), make(right[i], 1)])));
-  },
-  slider(box) {
-    const goal = 10 + random(81);
-    const value = el('h1', {}, '0');
-    const range = el('input', { type: 'range', min: 0, max: 100, value: 0, oninput: () => { value.textContent = range.value; } });
-    box.append(el('p', {}, t('how_slider', { n: goal })), value, range,
-      el('button', { textContent: t('ok'), onclick: () => { if (Number(range.value) === goal) finish(); } }));
-  },
-  memory(box) {
-    const code = String(10000 + random(90000));
-    box.append(el('p', {}, t('how_memory')), el('h1', {}, code));
-    setTimeout(() => {
-      if (!box.isConnected || !box.childNodes.length) return;
-      const input = el('input', { inputMode: 'numeric', maxLength: 5, oninput: () => { if (input.value === code) finish(); } });
-      box.replaceChildren(el('p', {}, t('how_memory2')), input);
-    }, 3000);
-  },
-  hold(box) {
-    let timer = null;
-    const stop = () => { clearTimeout(timer); b.classList.remove('primary'); };
-    const b = el('button', { className: 'hold', textContent: t('hold'), oncontextmenu: (e) => e.preventDefault(),
-      onpointerdown: () => { b.classList.add('primary'); timer = setTimeout(finish, 6000); },
-      onpointerup: stop, onpointerleave: stop, onpointercancel: stop });
-    box.append(el('p', {}, t('how_hold')), b);
-  },
-  custom(box, room) {
-    box.append(el('h3', {}, room.text || t('task_custom')), el('button', { className: 'primary', textContent: t('how_custom'), onclick: finish }));
-  },
-};
-function openTask(room) {
+function openTask(index) {
   closeTask();
-  taskRoom = room.id;
+  const task = state.you.tasks[index];
+  const station = stationById(task.station);
+  taskKey = index;
   $('task').hidden = false;
-  $('taskTitle').textContent = room.name;
+  $('taskTitle').textContent = `${ICONS[task.kind]} ${t(`task_${task.kind}`)}`;
+  $('taskRoom').textContent = roomOf(station);
   // A fresh box per task, so old timers cannot touch the new one.
   const box = el('div');
   $('taskBody').append(box);
-  GAMES[room.task](box, room);
+  let solved = false;
+  GAMES[task.kind](box, { room: station, finish: () => {
+    if (solved) return;
+    solved = true;
+    box.classList.add('solved');
+    // The server wants a task open for at least two seconds.
+    setTimeout(() => { if (box.isConnected) send({ type: 'done' }); }, 900);
+  } });
+}
+
+// ---------- sound ----------
+let audio = null;
+document.addEventListener('pointerdown', () => {
+  audio ??= new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume();
+});
+function beep(freq, ms = 110, delay = 0) {
+  if (!audio) return;
+  const osc = audio.createOscillator();
+  const gain = audio.createGain();
+  const at = audio.currentTime + delay;
+  osc.type = 'triangle';
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.15, at);
+  gain.gain.exponentialRampToValueAtTime(0.001, at + ms / 1000);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(at);
+  osc.stop(at + ms / 1000);
+}
+const jingle = (notes) => notes.forEach((f, i) => beep(f, 180, i * 0.13));
+
+// Sounds and the role card, triggered by what changed since the last update.
+let before = null;
+function effects() {
+  const now = { phase: state.phase, done: state.you.tasks.filter((x) => x.done).length, alarm: !!state.sabotage };
+  if (before) {
+    if (now.phase === 'play' && (before.phase === 'lobby' || before.phase === 'end')) reveal();
+    if (now.phase === 'meeting' && before.phase !== 'meeting') { jingle([520, 390, 520, 390]); navigator.vibrate?.([200, 100, 200]); }
+    if (now.phase === 'end' && before.phase !== 'end') jingle([392, 523, 659, 784]);
+    if (now.done > before.done) { jingle([660, 880, 1100]); toast(t('task_done')); }
+  }
+  if (now.alarm && state.phase === 'play') { beep(440, 200); beep(330, 200, 0.25); }
+  before = now;
+}
+function reveal() {
+  const { you, players } = state;
+  const others = players.filter((p) => p.role === 'mole' && p.id !== you.id).map((p) => p.name).join(', ');
+  bannerKey = 'reveal';
+  jingle(you.role === 'mole' ? [220, 185, 147] : [523, 659, 784]);
+  banner(you.id, t(`role_${you.role}`), `${t(`text_${you.role}`)}${others ? ` (+ ${others})` : ''}`, '', null);
+  $('banner').className = `overlay ${you.role}`;
+  setTimeout(() => { if (bannerKey === 'reveal') { bannerKey = ''; $('banner').hidden = true; } }, 4500);
 }
 
 // ---------- input ----------

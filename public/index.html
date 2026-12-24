@@ -5,12 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Maulwurf</title>
+<meta name="theme-color" content="#0d1030">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <button id="lang" class="small"></button>
 <main>
   <section id="home">
+    <div class="logo">🕵️</div>
     <h1>Maulwurf</h1>
     <p data-t="tagline"></p>
     <input id="name" maxlength="16" data-ph="name">
@@ -23,14 +25,19 @@
     <h2 data-t="lobby"></h2>
     <ul id="players"></ul>
     <h3 data-t="house"></h3>
+    <div id="editTools" class="row"><button id="modeRooms" data-t="mode_rooms"></button><button id="modeTasks" data-t="mode_tasks"></button></div>
     <p class="hint" id="editHint"></p>
+    <div id="palette"></div>
     <div class="floors" id="lobbyFloors"></div>
     <svg id="editor" class="plan" viewBox="0 0 20 28"></svg>
     <div id="roomPanel" class="card" hidden>
       <input id="roomName" maxlength="20" data-ph="room_name">
-      <select id="roomTask"></select>
-      <input id="roomText" maxlength="120" data-ph="custom_text">
       <button id="roomDelete" data-t="delete"></button>
+    </div>
+    <div id="stationPanel" class="card" hidden>
+      <select id="stationTask"></select>
+      <input id="stationText" maxlength="120" data-ph="custom_text">
+      <button id="stationDelete" data-t="delete_task"></button>
     </div>
     <div id="hostOnly">
       <div id="settings" class="grid"></div>
@@ -42,17 +49,20 @@
   </section>
 
   <section id="play" hidden>
-    <div class="card"><strong id="role"></strong><p class="hint" id="roleText"></p>
+    <div class="hud"><div class="row between"><strong id="role"></strong><b id="percent"></b></div>
       <progress id="progress" max="1" value="0"></progress></div>
+    <p class="hint" id="roleText"></p>
     <div id="alarm" class="alarm" hidden></div>
+    <div class="card row codebar"><input id="code" inputmode="numeric" maxlength="3" data-ph="room_code"><button id="enter" class="primary" data-t="open"></button></div>
+    <ul id="tasks"></ul>
     <div class="floors" id="playFloors"></div>
     <svg id="map" class="plan" viewBox="0 0 20 28"></svg>
-    <ul id="tasks"></ul>
-    <div class="row"><input id="code" inputmode="numeric" maxlength="3" data-ph="room_code"><button id="enter" class="primary" data-t="open"></button></div>
     <div id="moleBox" class="card mole">
       <b data-t="strike_title"></b><div id="targets" class="chips"></div>
       <button id="sabotage"></button>
+      <b data-t="jokers"></b><div id="jokers"></div>
     </div>
+    <p id="silent" class="alarm" hidden></p>
     <button id="report" data-t="report"></button>
     <div id="bodies" class="chips"></div>
     <button id="meetingBtn" data-t="call_meeting"></button>
@@ -60,11 +70,13 @@
   </section>
 </main>
 
-<section id="task" class="overlay" hidden><h2 id="taskTitle"></h2><div id="taskBody"></div><button id="taskCancel" data-t="cancel"></button></section>
+<section id="task" class="overlay" hidden><h2 id="taskTitle"></h2><p class="hint" id="taskRoom"></p><div id="taskBody"></div><button id="taskCancel" data-t="cancel"></button></section>
+<section id="effect" class="overlay" hidden><div id="effectIcon" class="logo"></div><h1 id="effectText"></h1><h1 id="effectLeft"></h1></section>
 <section id="meeting" class="overlay" hidden><h2 id="meetingTitle"></h2><p id="meetingInfo"></p><div id="ballot"></div></section>
 <section id="banner" class="overlay" hidden><img id="bannerFace" class="face huge" alt=""><h1 id="bannerTitle"></h1><p id="bannerText"></p><button id="bannerBtn" class="primary"></button></section>
 <div id="toast" hidden></div>
 <script src="i18n.js"></script>
+<script src="tasks.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
