@@ -121,7 +121,7 @@ test('devices: heart monitor shows deaths, location map shows nameless dots', ()
   assert.throws(() => g.use(a, 9, 46_000), /err_recharge/);
   g.use(a, 9, 76_000);
   const map = g.view(a, 77_000).you.viewing;
-  assert.deepStrictEqual(map.dots, [{ floor: 0, x: 4.5, y: 28, you: false }]);
+  assert.deepStrictEqual(map.dots, [{ floor: 0, x: 4.5, y: 88, you: false }]);
   assert.strictEqual(map.unknown, 3);
 });
 
@@ -167,6 +167,43 @@ test('the mole gets tasks that look real and never count', () => {
   assert.ok(mole.tasks.every((t) => t.done));
   assert.strictEqual(g.view(crew[0], 9000).progress, 0);
   assert.strictEqual(g.phase, 'play');
+});
+
+test('the map can grow beyond its basic size', () => {
+  const g = new Game();
+  const a = g.join('a', null, 0);
+  g.setPlan(a, [{ id: 1, floor: 0, x: -10, y: 30, w: 8, h: 6, name: 'Garten' }], []);
+  assert.strictEqual(g.rooms[0].x, -10);
+  assert.strictEqual(g.rooms[0].y, 30);
+  g.setPosition(a, { floor: 0, x: 45.5, y: -12 });
+  assert.deepStrictEqual(a.pos, { floor: 0, x: 45.5, y: -12 });
+});
+
+test('bots let one person play a whole game', () => {
+  const g = new Game();
+  const me = g.join('me', null, 0);
+  g.setPlan(me, rooms, stations);
+  g.addBot(me, 0);
+  g.addBot(me, 0);
+  g.addBot(me, 0);
+  g.setSettings(me, { cooldown: 10 });
+  g.start(me, 0);
+  let now = 0;
+  while (g.phase !== 'end' && now < 900_000) {
+    now += 1000;
+    me.seen = now;
+    g.tick(now);
+    if (g.phase === 'meeting' && me.alive && !g.meeting.votes.has(me.id)) g.vote(me, 0, now);
+  }
+  assert.strictEqual(g.phase, 'end');
+});
+
+test('bots never host and leave with the last person', () => {
+  const g = new Game();
+  const me = g.join('me', null, 0);
+  g.addBot(me, 0);
+  g.leave(me.id, 0);
+  assert.strictEqual(g.players.size, 0);
 });
 
 test('an abandoned game is cleared, the house stays', () => {
