@@ -7,11 +7,17 @@ const GRID = { w: 20, h: 28, floors: 3 };
 const GAMES = ['wires', 'card', 'download', 'rocks', 'trash', 'calibrate', 'simon', 'wipe', 'switches', 'numbers', 'slider', 'memory', 'hold',
   'pairs', 'math', 'plants', 'maze', 'colors', 'screws', 'odd', 'order'];
 const TASKS = ['mix', ...GAMES, 'custom'];
+// Devices can be placed like tasks: who is alive, and where everybody is.
+const TOOLS = ['vitals', 'radar'];
+// The one spot where every round starts and where meetings are held.
+const MEET = 'meet';
+const TOOL_MS = 15_000;
+const TOOL_RECHARGE_MS = 30_000;
 // What the mole can do instead of using vents. Each joker works once per round.
 const JOKERS = ['eyes', 'freeze', 'lock', 'silence', 'undo'];
 const JOKER_GAP_MS = 20_000;
-const DEFAULTS = { saboteurs: 1, tasks: 4, cooldown: 30, talk: 120, sabotage: 90 };
-const LIMITS = { saboteurs: [1, 3], tasks: [1, 12], cooldown: [10, 180], talk: [30, 600], sabotage: [30, 300] };
+const DEFAULTS = { saboteurs: 1, tasks: 4, cooldown: 30, talk: 120, sabotage: 90, scale: 50, notes: 0 };
+const LIMITS = { saboteurs: [1, 3], tasks: [1, 12], cooldown: [10, 180], talk: [30, 600], sabotage: [30, 300], scale: [20, 200], notes: [0, 1] };
 const MIN_TASK_MS = 2000;
 const HOST_TIMEOUT_MS = 30_000;
 const IDLE_MS = 5 * 60_000;
@@ -60,7 +66,7 @@ class Game {
   }
 
   clear(p) {
-    Object.assign(p, { role: 'crew', alive: true, known: true, tasks: [], active: null, readyAt: 0, meetings: 1, jokers: [], jokerAt: 0 });
+    Object.assign(p, { role: 'crew', alive: true, known: true, tasks: [], active: null, readyAt: 0, meetings: 1, jokers: [], jokerAt: 0, pos: null, viewing: null, toolAt: 0 });
   }
 
   leave(id, now) {
@@ -108,8 +114,12 @@ class Game {
       let code = old.get(at.id)?.code ?? String(s.code ?? '');
       while (!/^\d{3}$/.test(code) || codes.has(code)) code = String(crypto.randomInt(100, 1000));
       codes.add(code);
-      return { ...at, code, task: TASKS.includes(s.task) ? s.task : 'mix', text: text(s.text, 120) };
+      const task = TASKS.includes(s.task) || TOOLS.includes(s.task) || s.task === MEET ? s.task : 'mix';
+      return { ...at, code, task, text: text(s.text, 120) };
     });
+    // Only the newest meeting point counts.
+    const meet = this.stations.findLast((s) => s.task === MEET);
+    this.stations = this.stations.filter((s) => s.task !== MEET || s === meet);
   }
 
   setSettings(p, s) {
@@ -123,8 +133,9 @@ class Game {
   start(p, now) {
     this.host(p);
     if (this.phase !== 'lobby') fail('err_started');
-    const { stations } = this;
+    const stations = this.taskStations();
     if (!stations.length) fail('err_stations');
+    if (!this.stations.some((s) => s.task === MEET)) fail('err_meet');
     const all = shuffle([...this.players.values()]);
     if (all.length < 3) fail('err_players');
     this.reset();
@@ -142,6 +153,15 @@ class Game {
     this.phase = 'play';
   }
 
+  taskStations() { return this.stations.filter((s) => s.task !== MEET && !TOOLS.includes(s.task)); }
+
+  // Where a player says they are, in grid squares. Only the location map shows it.
+  setPosition(p, pos) {
+    if (![pos?.floor, pos?.x, pos?.y].every(Number.isFinite)) return;
+    const clamp = (v, hi) => Math.min(hi, Math.max(0, v));
+    p.pos = { floor: clamp(Math.round(pos.floor), GRID.floors - 1), x: clamp(pos.x, GRID.w), y: clamp(pos.y, GRID.h) };
+  }
+
   // Every station once; rooms set to `mix` may come up again with another game.
   drawTasks(stations) {
     const bag = shuffle(GAMES);
@@ -155,19 +175,42 @@ class Game {
 
   playing() { if (this.phase !== 'play') fail('err_now'); }
 
-  // The player typed the code from the note in a room.
+  // With notes: the player typed the code from the note at a station.
   enter(p, code, now) {
     this.playing();
     const station = this.stations.find((s) => s.code === String(code));
-    if (!station) fail('err_code');
+    if (!this.settings.notes || !station) fail('err_code');
+    this.open(p, station, now);
+  }
+
+  // Without notes: the phone decides whether the player is close enough, and walls
+  // may force them to open a station from further away.
+  use(p, stationId, now) {
+    this.playing();
+    const station = this.stations.find((s) => s.id === stationId);
+    if (!station || this.settings.notes) fail('err_now');
+    this.open(p, station, now);
+  }
+
+  open(p, station, now) {
+    if (station.task === MEET) fail('err_no_task');
     if (this.sabotage?.station === station.id && p.alive) {
       this.sabotage = null;
       this.sabotageAt = now + this.settings.cooldown * 2000;
       return;
     }
     if (now < (this.locks.get(station.id) ?? 0)) fail('err_locked');
+    if (TOOLS.includes(station.task)) {
+      if (!p.alive) fail('err_now');
+      if (now < p.toolAt) fail('err_recharge');
+      p.active = null;
+      p.viewing = { station: station.id, kind: station.task, until: now + TOOL_MS };
+      p.toolAt = now + TOOL_MS + TOOL_RECHARGE_MS;
+      return;
+    }
     const index = p.tasks.findIndex((t) => t.station === station.id && !t.done);
     if (index < 0) fail('err_no_task');
+    p.viewing = null;
     p.active = { index, at: now };
   }
 
@@ -179,13 +222,30 @@ class Game {
     this.checkWin();
   }
 
+  cancel(p) { p.active = p.viewing = null; }
+
+  toolData(p, now) {
+    if (!p.viewing || p.viewing.until <= now || this.phase !== 'play' || !p.alive) return null;
+    const { station, kind } = p.viewing;
+    const all = [...this.players.values()];
+    const data = { station, kind, left: p.viewing.until - now };
+    if (kind === 'vitals') data.people = all.map((q) => ({ id: q.id, name: q.name, alive: q.alive }));
+    else {
+      // Dots carry no names. Bodies that were not reported yet still show up.
+      const present = all.filter((q) => q.known);
+      data.dots = present.filter((q) => q.pos).map((q) => ({ ...q.pos, you: q === p }));
+      data.unknown = present.filter((q) => !q.pos).length;
+    }
+    return data;
+  }
+
   strike(p, targetId, now) {
     this.playing();
     const target = this.players.get(targetId);
     if (p.role !== 'mole' || !p.alive || !target?.alive || target.role === 'mole') fail('err_now');
     if (now < p.readyAt) fail('err_wait');
     target.alive = false;
-    target.active = null;
+    target.active = target.viewing = null;
     p.readyAt = now + this.settings.cooldown * 1000;
     this.checkWin();
   }
@@ -194,7 +254,7 @@ class Game {
     this.playing();
     if (p.role !== 'mole') fail('err_now');
     if (this.sabotage || now < this.sabotageAt) fail('err_wait');
-    const [station] = shuffle(this.stations);
+    const [station] = shuffle(this.taskStations());
     this.sabotage = { station: station.id, until: now + this.settings.sabotage * 1000 };
   }
 
@@ -211,6 +271,7 @@ class Game {
       this.locks.set(stationId, now + 45_000);
       for (const q of this.players.values()) {
         if (q.active && q.tasks[q.active.index].station === stationId) q.active = null;
+        if (q.viewing?.station === stationId) q.viewing = null;
       }
     } else {
       const done = [...this.players.values()].filter((q) => q.role === 'crew').flatMap((q) => q.tasks).filter((t) => t.done);
@@ -240,7 +301,7 @@ class Game {
 
   openMeeting(caller, body, now) {
     for (const q of this.players.values()) {
-      q.active = null;
+      q.active = q.viewing = null;
       if (!q.alive) q.known = false; // from now on everyone knows
     }
     // `known` true means "others still believe this player is alive".
@@ -325,11 +386,11 @@ class Game {
     }
   }
 
-  // What one player may see. Roles, deaths and room codes stay secret here.
+  // What one player may see. Roles, deaths and note codes stay secret here.
   view(me, now) {
+    const seesCodes = me.host && this.phase === 'lobby';
     const over = this.phase === 'end';
     const crewTasks = [...this.players.values()].filter((p) => p.role === 'crew').flatMap((p) => p.tasks);
-    const seesCodes = me.host && this.phase === 'lobby';
     const playing = this.phase === 'play';
     return {
       phase: this.phase,
@@ -344,6 +405,7 @@ class Game {
         tasks: me.tasks, active: me.active?.index ?? null, meetings: me.meetings,
         strikeIn: Math.max(0, me.readyAt - now),
         jokers: me.jokers,
+        viewing: this.toolData(me, now),
         jokerIn: Math.max(0, me.jokerAt - now),
         sabotageIn: me.role === 'mole' ? Math.max(0, this.sabotageAt - now) : 0,
       },
@@ -367,4 +429,4 @@ class Game {
   }
 }
 
-module.exports = { Game, GameError, GRID, TASKS, GAMES, JOKERS };
+module.exports = { Game, GameError, GRID, TASKS, GAMES, TOOLS, JOKERS };

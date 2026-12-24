@@ -61,13 +61,15 @@ function handle(ws, msg) {
   const me = game.players.get(ws.pid);
   if (!me) return;
   me.seen = now;
+  if (msg.type === 'pos') return game.setPosition(me, msg); // goes out with the next tick
   switch (msg.type) {
     case 'plan': game.setPlan(me, msg.rooms, msg.stations); break;
     case 'joker': game.joker(me, msg.name, msg.station, now); break;
     case 'settings': game.setSettings(me, msg.settings); break;
     case 'start': game.start(me, now); break;
     case 'enter': game.enter(me, msg.code, now); break;
-    case 'cancel': me.active = null; break;
+    case 'use': game.use(me, msg.station, now); break;
+    case 'cancel': game.cancel(me); break;
     case 'done': game.done(me, now); break;
     case 'strike': game.strike(me, msg.id, now); break;
     case 'sabotage': game.startSabotage(me, now); break;
