@@ -29,19 +29,34 @@
     <p class="hint" id="editHint"></p>
     <div id="palette"></div>
     <div class="floors" id="lobbyFloors"></div>
+    <button id="addRoom" data-t="add_room"></button>
     <svg id="editor" class="plan" viewBox="0 0 20 28"></svg>
+    <p class="hint" id="walkHint"></p>
+    <button id="walkStart" data-t="walk_start"></button>
+    <div id="walkTools" class="card">
+      <button id="cornerBtn" class="primary"></button>
+      <button id="placeHere" class="primary"></button>
+      <div class="row"><button id="walkFix" data-t="fix_position"></button><button id="walkStop" data-t="walk_stop"></button></div>
+    </div>
     <div id="roomPanel" class="card" hidden>
       <input id="roomName" maxlength="20" data-ph="room_name">
+      <div id="nameChips" class="chips"></div>
+      <div class="nudge"><span data-t="position"></span><button data-nudge="-1,0,0,0">◀</button><button data-nudge="1,0,0,0">▶</button><button data-nudge="0,-1,0,0">▲</button><button data-nudge="0,1,0,0">▼</button></div>
+      <div class="nudge"><span data-t="width"></span><button data-nudge="0,0,-1,0">−</button><button data-nudge="0,0,1,0">＋</button></div>
+      <div class="nudge"><span data-t="height"></span><button data-nudge="0,0,0,-1">−</button><button data-nudge="0,0,0,1">＋</button></div>
       <button id="roomDelete" data-t="delete"></button>
     </div>
     <div id="stationPanel" class="card" hidden>
       <select id="stationTask"></select>
+      <p class="hint" id="stationDesc"></p>
       <input id="stationText" maxlength="120" data-ph="custom_text">
       <button id="stationDelete" data-t="delete_task"></button>
     </div>
     <div id="hostOnly">
+      <div class="row modes"><button id="modeFree" data-t="without_notes"></button><button id="modeNotes" data-t="with_notes"></button></div>
+      <p class="hint" id="modeHint"></p>
       <div id="settings" class="grid"></div>
-      <details><summary data-t="notes"></summary><p class="hint" data-t="notes_hint"></p><ul id="notes"></ul><button id="print" data-t="print"></button></details>
+      <details id="notesBox"><summary data-t="notes"></summary><p class="hint" data-t="notes_hint"></p><ul id="notes"></ul><button id="print" data-t="print"></button></details>
       <button id="start" class="primary" data-t="start"></button>
     </div>
     <p class="hint" id="wait" data-t="wait"></p>
@@ -49,20 +64,21 @@
   </section>
 
   <section id="play" hidden>
-    <div class="hud"><div class="row between"><strong id="role"></strong><b id="percent"></b></div>
+    <div class="hud"><div class="row between"><strong data-t="progress"></strong><b id="percent"></b></div>
       <progress id="progress" max="1" value="0"></progress></div>
     <p class="hint" id="roleText"></p>
     <div id="alarm" class="alarm" hidden></div>
-    <div class="card row codebar"><input id="code" inputmode="numeric" maxlength="3" data-ph="room_code"><button id="enter" class="primary" data-t="open"></button></div>
+    <div id="fix"></div>
+    <div id="codebar" class="card row codebar"><input id="code" inputmode="numeric" maxlength="3" data-ph="room_code"><button id="enter" class="primary" data-t="open"></button></div>
     <ul id="tasks"></ul>
+    <ul id="devices"></ul>
     <div class="floors" id="playFloors"></div>
     <svg id="map" class="plan" viewBox="0 0 20 28"></svg>
-    <div id="moleBox" class="card mole">
-      <b data-t="strike_title"></b><div id="targets" class="chips"></div>
-      <button id="sabotage"></button>
-      <b data-t="jokers"></b><div id="jokers"></div>
-    </div>
+    <p class="hint" id="locateHint"></p>
+    <button id="calibrate" class="primary" data-t="calibrate" hidden></button>
+    <button id="locate"></button>
     <p id="silent" class="alarm" hidden></p>
+    <button id="secretBtn" class="hold-btn" data-t="secret"></button>
     <button id="report" data-t="report"></button>
     <div id="bodies" class="chips"></div>
     <button id="meetingBtn" data-t="call_meeting"></button>
@@ -70,13 +86,24 @@
   </section>
 </main>
 
+<section id="secret" class="overlay" hidden>
+  <h2 id="secretRole"></h2><p class="hint" id="secretText"></p>
+  <div id="moleBox" class="card mole">
+    <b data-t="strike_title"></b><div id="targets" class="chips"></div>
+    <button id="sabotage"></button>
+    <b data-t="jokers"></b><div id="jokers"></div>
+  </div>
+  <button id="secretClose" class="primary" data-t="close"></button>
+</section>
+<section id="tool" class="overlay" hidden><h2 id="toolTitle"></h2><h1 id="toolLeft"></h1><div id="toolBody"></div><button id="toolClose" data-t="close"></button></section>
 <section id="task" class="overlay" hidden><h2 id="taskTitle"></h2><p class="hint" id="taskRoom"></p><div id="taskBody"></div><button id="taskCancel" data-t="cancel"></button></section>
 <section id="effect" class="overlay" hidden><div id="effectIcon" class="logo"></div><h1 id="effectText"></h1><h1 id="effectLeft"></h1></section>
 <section id="meeting" class="overlay" hidden><h2 id="meetingTitle"></h2><p id="meetingInfo"></p><div id="ballot"></div></section>
-<section id="banner" class="overlay" hidden><img id="bannerFace" class="face huge" alt=""><h1 id="bannerTitle"></h1><p id="bannerText"></p><button id="bannerBtn" class="primary"></button></section>
+<section id="banner" class="overlay" hidden><img id="bannerFace" class="face huge" alt=""><h1 id="bannerTitle"></h1><p id="bannerText"></p><button id="bannerHold" class="hold-btn" data-t="hold_here" hidden></button><button id="bannerBtn" class="primary"></button></section>
 <div id="toast" hidden></div>
 <script src="i18n.js"></script>
 <script src="tasks.js"></script>
+<script src="location.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
