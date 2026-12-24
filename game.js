@@ -52,10 +52,13 @@ class Game {
   }
 
   join(name, photo, now) {
-    if (this.phase !== 'lobby') fail('err_started');
-    if (this.players.size >= 20) fail('err_full');
     const clean = text(name, 16);
     if (!clean) fail('err_name');
+    if (this.phase !== 'lobby') {
+      const back = this.rejoin(clean, now);
+      if (back) return back;
+    }
+    if (this.players.size >= 20) fail('err_full');
     const ok = typeof photo === 'string' && photo.length <= 40_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(photo);
     const p = {
       id: this.nextId++, token: crypto.randomBytes(16).toString('hex'), name: clean,
@@ -66,8 +69,26 @@ class Game {
     return p;
   }
 
+  // Back into a running round under the same name. Who was dead stays a ghost.
+  rejoin(name, now) {
+    const all = [...this.players.values()];
+    const p = all.find((q) => !q.bot && !q.connected && q.name.toLowerCase() === name.toLowerCase());
+    if (p) {
+      Object.assign(p, { left: false, connected: true, seen: now, token: crypto.randomBytes(16).toString('hex') });
+      if (!all.some((q) => q.host && !q.left)) this.passHost();
+      return p;
+    }
+    // Everybody pressed "leave": the next newcomer starts a fresh game.
+    if (all.every((q) => q.bot || q.left)) {
+      this.players.clear();
+      this.reset();
+      return null;
+    }
+    return fail('err_started');
+  }
+
   clear(p) {
-    Object.assign(p, { role: 'crew', alive: true, known: true, tasks: [], active: null, readyAt: 0, meetings: 1, jokers: [], jokerAt: 0, pos: null, viewing: null, toolAt: 0, diedAt: 0, workUntil: 0 });
+    Object.assign(p, { role: 'crew', alive: true, known: true, tasks: [], active: null, readyAt: 0, meetings: 1, jokers: [], jokerAt: 0, pos: null, viewing: null, toolAt: 0, left: false, diedAt: 0, workUntil: 0 });
   }
 
   // Computer players, so one person can try the game alone.
@@ -87,6 +108,16 @@ class Game {
   leave(id, now) {
     const p = this.players.get(id);
     if (!p) return;
+    // During a round the seat is kept, so the player can come back.
+    if (this.phase !== 'lobby' && !p.bot) {
+      Object.assign(p, { left: true, connected: false, seen: now, active: null, viewing: null, pos: null, token: crypto.randomBytes(16).toString('hex') });
+      if (p.host) this.passHost();
+      if (this.phase === 'meeting') {
+        this.meeting.votes.delete(id);
+        this.countIfComplete(now);
+      }
+      return this.checkWin();
+    }
     this.players.delete(id);
     // Bots never stay behind on their own.
     if ([...this.players.values()].every((q) => q.bot)) { this.players.clear(); return this.reset(); }
@@ -101,7 +132,7 @@ class Game {
   passHost() {
     const all = [...this.players.values()];
     for (const p of all) p.host = false;
-    const next = all.find((p) => p.connected && !p.bot) ?? all.find((p) => !p.bot);
+    const next = all.find((p) => p.connected && !p.bot) ?? all.find((p) => !p.bot && !p.left);
     if (next) next.host = true;
   }
 
@@ -359,7 +390,7 @@ class Game {
     const all = [...this.players.values()];
     const moles = all.filter((p) => p.alive && p.role === 'mole').length;
     const crew = all.filter((p) => p.alive && p.role === 'crew').length;
-    const work = all.filter((p) => p.role === 'crew').flatMap((p) => p.tasks);
+    const work = all.filter((p) => p.role === 'crew' && !p.left).flatMap((p) => p.tasks);
     if (!moles) this.end('crew');
     else if (moles >= crew) this.end('mole');
     else if (work.length && work.every((t) => t.done)) this.end('crew');
@@ -374,6 +405,7 @@ class Game {
   backToLobby(p) {
     this.host(p);
     this.reset();
+    for (const q of [...this.players.values()]) if (q.left) this.players.delete(q.id);
     for (const q of this.players.values()) this.clear(q);
   }
 
@@ -465,7 +497,7 @@ class Game {
   view(me, now) {
     const seesCodes = me.host && this.phase === 'lobby';
     const over = this.phase === 'end';
-    const crewTasks = [...this.players.values()].filter((p) => p.role === 'crew').flatMap((p) => p.tasks);
+    const crewTasks = [...this.players.values()].filter((p) => p.role === 'crew' && !p.left).flatMap((p) => p.tasks);
     const playing = this.phase === 'play';
     return {
       phase: this.phase,
