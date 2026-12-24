@@ -2,32 +2,42 @@
 
 Ein Haus-Spiel für 3 bis 20 Leute: Die Bewohner erledigen Aufgaben, der Maulwurf schaltet sie heimlich aus.
 
-## Starten
+## Spielen (über Render)
 
-Nur im selben WLAN (kein Internet-Umweg):
+Einfach die `https://….onrender.com`-Adresse am Handy öffnen. Ein PC muss dafür **nicht** laufen.
+
+- Nach längerer Pause braucht der Server etwa eine Minute zum Aufwachen, also den Link kurz vorher öffnen.
+- Es läuft immer nur eine Runde pro Server. Teilt den Link nur mit Mitspielern.
+
+Einrichtung bei Render: New → Web Service → dieses Repository, Build `npm install`, Start `npm start`, Instance Type „Free“.
+
+## Alternativ am eigenen PC
+
+```bash
+npm install
+```
 
 ```bash
 npm start
 ```
 
-Auch aus anderen Netzen (mobile Daten), ohne Konto:
+Dann die angezeigte Adresse im selben WLAN öffnen. Nur in diesem Fall muss der PC anbleiben.
 
-```bash
-npm run internet
-```
+## Aufgaben
 
-Das Fenster zeigt die Adresse, die alle am Handy öffnen. Der PC muss dabei anbleiben.
-Für `npm run internet` braucht es das Programm
-[cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/):
-die Linux-Datei als `cloudflared` in diesen Ordner legen und ausführbar machen (`chmod +x cloudflared`).
-Die Internet-Adresse ist bei jedem Start neu. Teilt sie nur mit euren Mitspielern.
+Kabel reparieren, Karte durchziehen, Daten übertragen, Steinschlag abwehren, Müll rauslassen, Antenne ausrichten,
+Signal nachspielen, Fenster putzen, Sicherungen, Zahlenschloss, Mischpult, Code merken, Akku laden und eigene
+echte Aufgaben. „Überraschung“ gibt jedem Raum wechselnde Spiele.
 
-Falls im WLAN nichts lädt, blockiert die Firewall Port 3100, oder das Handy ist im Gäste-WLAN.
+## Joker des Maulwurfs (je einmal pro Runde)
+
+Augen zu (8 s), Einfrieren (10 s), eine Aufgabe sperren (45 s), Funkstille (25 s ohne Meldung) und eine
+erledigte Aufgabe zurücksetzen.
 
 ## So wird gespielt
 
-1. Zuerst beitritt = Host. Der Host zeichnet die Räume (Viereck ziehen), gibt Namen und Aufgaben.
-2. „Raum-Zettel“: Code jedes Raums auf einen Zettel schreiben und in den echten Raum hängen.
+1. Zuerst beitritt = Host. Der Host zeichnet die Räume (Viereck ziehen) und setzt unter „Aufgaben setzen“ die Aufgaben auf die Karte.
+2. „Raum-Zettel“: Code jeder Aufgabe auf einen Zettel schreiben und an die Stelle im Haus hängen.
 3. Spiel starten. Aufgaben: in den Raum gehen, Zettel-Code eingeben, Mini-Spiel lösen.
 4. Der Maulwurf tippt jemandem auf die Schulter und wählt den Namen aus. Die Person bleibt stumm dort.
 5. Wer sie findet, tippt „Jemanden gefunden“. Oder jeder ruft einmal pro Runde eine Versammlung.
@@ -40,3 +50,4 @@ wenn die Bewohner nicht mehr in der Mehrheit sind oder ein Stromausfall nicht be
 Die Karte zeigt Räume und eigene Aufgaben, aber keine Standorte: Im Haus ist GPS zu ungenau.
 
 Der Grundriss wird auf dem Host-Handy gemerkt. Ein Neustart des Servers beendet die laufende Runde.
+Verlassene Spiele räumt der Server nach 5 Minuten auf.

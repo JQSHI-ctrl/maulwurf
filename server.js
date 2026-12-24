@@ -62,7 +62,8 @@ function handle(ws, msg) {
   if (!me) return;
   me.seen = now;
   switch (msg.type) {
-    case 'plan': game.setPlan(me, msg.rooms); break;
+    case 'plan': game.setPlan(me, msg.rooms, msg.stations); break;
+    case 'joker': game.joker(me, msg.name, msg.station, now); break;
     case 'settings': game.setSettings(me, msg.settings); break;
     case 'start': game.start(me, now); break;
     case 'enter': game.enter(me, msg.code, now); break;

@@ -3,7 +3,13 @@
 const crypto = require('node:crypto');
 
 const GRID = { w: 20, h: 28, floors: 3 };
-const TASKS = ['none', 'numbers', 'wires', 'slider', 'memory', 'hold', 'custom'];
+// Mini games a room can be given. `mix` draws a different one each time.
+const GAMES = ['wires', 'card', 'download', 'rocks', 'trash', 'calibrate', 'simon', 'wipe', 'switches', 'numbers', 'slider', 'memory', 'hold',
+  'pairs', 'math', 'plants', 'maze', 'colors', 'screws', 'odd', 'order'];
+const TASKS = ['mix', ...GAMES, 'custom'];
+// What the mole can do instead of using vents. Each joker works once per round.
+const JOKERS = ['eyes', 'freeze', 'lock', 'silence', 'undo'];
+const JOKER_GAP_MS = 20_000;
 const DEFAULTS = { saboteurs: 1, tasks: 4, cooldown: 30, talk: 120, sabotage: 90 };
 const LIMITS = { saboteurs: [1, 3], tasks: [1, 12], cooldown: [10, 180], talk: [30, 600], sabotage: [30, 300] };
 const MIN_TASK_MS = 2000;
@@ -28,13 +34,14 @@ class Game {
   constructor() {
     this.players = new Map();
     this.rooms = [];
+    this.stations = [];
     this.settings = { ...DEFAULTS };
     this.nextId = 1;
     this.reset();
   }
 
   reset() {
-    Object.assign(this, { phase: 'lobby', meeting: null, result: null, sabotage: null, sabotageAt: 0, winner: null });
+    Object.assign(this, { phase: 'lobby', meeting: null, result: null, sabotage: null, sabotageAt: 0, winner: null, effect: null, silentUntil: 0, locks: new Map() });
   }
 
   join(name, photo, now) {
@@ -53,7 +60,7 @@ class Game {
   }
 
   clear(p) {
-    Object.assign(p, { role: 'crew', alive: true, known: true, tasks: [], active: null, readyAt: 0, meetings: 1 });
+    Object.assign(p, { role: 'crew', alive: true, known: true, tasks: [], active: null, readyAt: 0, meetings: 1, jokers: [], jokerAt: 0 });
   }
 
   leave(id, now) {
@@ -77,28 +84,31 @@ class Game {
 
   host(p) { if (!p.host) fail('err_host'); }
 
-  setPlan(p, rooms) {
+  setPlan(p, rooms, stations) {
     this.host(p);
     if (this.phase !== 'lobby') fail('err_started');
-    if (!Array.isArray(rooms) || rooms.length > 60) fail('err_plan');
-    const ids = new Set();
-    const codes = new Set();
-    const old = new Map(this.rooms.map((r) => [r.id, r]));
-    this.rooms = rooms.map((r) => {
-      const id = int(r?.id, 1, 1e9);
+    if (!Array.isArray(rooms) || !Array.isArray(stations) || rooms.length > 60 || stations.length > 60) fail('err_plan');
+    const place = (o, ids) => {
+      const id = int(o?.id, 1, 1e9);
       if (ids.has(id)) fail('err_plan');
       ids.add(id);
-      const x = int(r.x, 0, GRID.w - 1);
-      const y = int(r.y, 0, GRID.h - 1);
+      return { id, floor: int(o.floor, 0, GRID.floors - 1), x: int(o.x, 0, GRID.w - 1), y: int(o.y, 0, GRID.h - 1) };
+    };
+    const roomIds = new Set();
+    this.rooms = rooms.map((r) => {
+      const at = place(r, roomIds);
+      return { ...at, w: int(r.w, 1, GRID.w - at.x), h: int(r.h, 1, GRID.h - at.y), name: text(r.name, 20) || '?' };
+    });
+    const ids = new Set();
+    const codes = new Set();
+    const old = new Map(this.stations.map((s) => [s.id, s]));
+    this.stations = stations.map((s) => {
+      const at = place(s, ids);
       // Keep a known code so the notes hanging in the house stay valid.
-      let code = old.get(id)?.code ?? String(r.code ?? '');
+      let code = old.get(at.id)?.code ?? String(s.code ?? '');
       while (!/^\d{3}$/.test(code) || codes.has(code)) code = String(crypto.randomInt(100, 1000));
       codes.add(code);
-      return {
-        id, code, x, y, floor: int(r.floor, 0, GRID.floors - 1),
-        w: int(r.w, 1, GRID.w - x), h: int(r.h, 1, GRID.h - y),
-        name: text(r.name, 20) || '?', task: TASKS.includes(r.task) ? r.task : 'none', text: text(r.text, 120),
-      };
+      return { ...at, code, task: TASKS.includes(s.task) ? s.task : 'mix', text: text(s.text, 120) };
     });
   }
 
@@ -110,12 +120,10 @@ class Game {
     }
   }
 
-  stations() { return this.rooms.filter((r) => r.task !== 'none'); }
-
   start(p, now) {
     this.host(p);
     if (this.phase !== 'lobby') fail('err_started');
-    const stations = this.stations();
+    const { stations } = this;
     if (!stations.length) fail('err_stations');
     const all = shuffle([...this.players.values()]);
     if (all.length < 3) fail('err_players');
@@ -125,11 +133,24 @@ class Game {
     all.forEach((q, i) => {
       this.clear(q);
       q.role = i < saboteurs ? 'mole' : 'crew';
-      q.tasks = shuffle(stations).slice(0, this.settings.tasks).map((r) => ({ room: r.id, done: false }));
+      q.tasks = this.drawTasks(stations);
       q.readyAt = now + this.settings.cooldown * 1000;
+      q.jokers = q.role === 'mole' ? [...JOKERS] : [];
+      q.jokerAt = q.readyAt;
     });
     this.sabotageAt = now + this.settings.cooldown * 1000;
     this.phase = 'play';
+  }
+
+  // Every station once; rooms set to `mix` may come up again with another game.
+  drawTasks(stations) {
+    const bag = shuffle(GAMES);
+    let next = 0;
+    const make = (s) => ({ station: s.id, kind: s.task === 'mix' ? bag[next++ % bag.length] : s.task, done: false });
+    const list = shuffle(stations).slice(0, this.settings.tasks).map(make);
+    const repeatable = stations.filter((s) => s.task === 'mix');
+    while (repeatable.length && list.length < this.settings.tasks) list.push(make(repeatable[list.length % repeatable.length]));
+    return list;
   }
 
   playing() { if (this.phase !== 'play') fail('err_now'); }
@@ -137,21 +158,23 @@ class Game {
   // The player typed the code from the note in a room.
   enter(p, code, now) {
     this.playing();
-    const room = this.rooms.find((r) => r.code === String(code));
-    if (!room) fail('err_code');
-    if (this.sabotage?.room === room.id && p.alive) {
+    const station = this.stations.find((s) => s.code === String(code));
+    if (!station) fail('err_code');
+    if (this.sabotage?.station === station.id && p.alive) {
       this.sabotage = null;
       this.sabotageAt = now + this.settings.cooldown * 2000;
       return;
     }
-    if (!p.tasks.some((t) => t.room === room.id && !t.done)) fail('err_no_task');
-    p.active = { room: room.id, at: now };
+    if (now < (this.locks.get(station.id) ?? 0)) fail('err_locked');
+    const index = p.tasks.findIndex((t) => t.station === station.id && !t.done);
+    if (index < 0) fail('err_no_task');
+    p.active = { index, at: now };
   }
 
   done(p, now) {
     this.playing();
     if (!p.active || now - p.active.at < MIN_TASK_MS) fail('err_now');
-    p.tasks.find((t) => t.room === p.active.room).done = true;
+    p.tasks[p.active.index].done = true;
     p.active = null;
     this.checkWin();
   }
@@ -171,14 +194,38 @@ class Game {
     this.playing();
     if (p.role !== 'mole') fail('err_now');
     if (this.sabotage || now < this.sabotageAt) fail('err_wait');
-    const [room] = shuffle(this.stations());
-    this.sabotage = { room: room.id, until: now + this.settings.sabotage * 1000 };
+    const [station] = shuffle(this.stations);
+    this.sabotage = { station: station.id, until: now + this.settings.sabotage * 1000 };
+  }
+
+  joker(p, name, stationId, now) {
+    this.playing();
+    if (p.role !== 'mole' || !p.alive || !p.jokers.includes(name)) fail('err_now');
+    if (now < p.jokerAt) fail('err_wait');
+    if (name === 'eyes' || name === 'freeze') {
+      this.effect = { kind: name, until: now + (name === 'eyes' ? 8_000 : 10_000) };
+    } else if (name === 'silence') {
+      this.silentUntil = now + 25_000;
+    } else if (name === 'lock') {
+      if (!this.stations.some((s) => s.id === stationId)) fail('err_now');
+      this.locks.set(stationId, now + 45_000);
+      for (const q of this.players.values()) {
+        if (q.active && q.tasks[q.active.index].station === stationId) q.active = null;
+      }
+    } else {
+      const done = [...this.players.values()].filter((q) => q.role === 'crew').flatMap((q) => q.tasks).filter((t) => t.done);
+      if (!done.length) fail('err_nothing');
+      shuffle(done)[0].done = false;
+    }
+    p.jokers = p.jokers.filter((j) => j !== name);
+    p.jokerAt = now + JOKER_GAP_MS;
   }
 
   report(p, targetId, now) {
     this.playing();
     const body = this.players.get(targetId);
     if (!p.alive) fail('err_now');
+    if (now < this.silentUntil) fail('err_silent');
     if (!body || body.alive || !body.known) fail('err_not_body');
     this.openMeeting(p, body, now);
   }
@@ -186,6 +233,7 @@ class Game {
   callMeeting(p, now) {
     this.playing();
     if (!p.alive || p.meetings < 1 || this.sabotage) fail('err_now');
+    if (now < this.silentUntil) fail('err_silent');
     p.meetings--;
     this.openMeeting(p, null, now);
   }
@@ -196,7 +244,9 @@ class Game {
       if (!q.alive) q.known = false; // from now on everyone knows
     }
     // `known` true means "others still believe this player is alive".
-    this.sabotage = null;
+    this.sabotage = this.effect = null;
+    this.silentUntil = 0;
+    this.locks.clear();
     this.phase = 'meeting';
     this.meeting = { caller: caller.name, body: body?.name ?? null, until: now + this.settings.talk * 1000, votes: new Map() };
   }
@@ -280,14 +330,21 @@ class Game {
     const over = this.phase === 'end';
     const crewTasks = [...this.players.values()].filter((p) => p.role === 'crew').flatMap((p) => p.tasks);
     const seesCodes = me.host && this.phase === 'lobby';
+    const playing = this.phase === 'play';
     return {
       phase: this.phase,
       settings: this.settings,
-      rooms: this.rooms.map(({ code, ...r }) => (seesCodes ? { ...r, code } : r)),
+      rooms: this.rooms,
+      stations: this.stations.map(({ code, ...s }) => (seesCodes ? { ...s, code } : s)),
+      effect: playing && this.effect && this.effect.until > now ? { kind: this.effect.kind, left: this.effect.until - now } : null,
+      silent: playing ? Math.max(0, this.silentUntil - now) : 0,
+      locked: [...this.locks].filter(([, until]) => until > now).map(([id]) => id),
       you: {
         id: me.id, host: me.host, role: this.phase === 'lobby' ? null : me.role, alive: me.alive,
-        tasks: me.tasks, active: me.active?.room ?? null, meetings: me.meetings,
+        tasks: me.tasks, active: me.active?.index ?? null, meetings: me.meetings,
         strikeIn: Math.max(0, me.readyAt - now),
+        jokers: me.jokers,
+        jokerIn: Math.max(0, me.jokerAt - now),
         sabotageIn: me.role === 'mole' ? Math.max(0, this.sabotageAt - now) : 0,
       },
       players: [...this.players.values()].map((p) => ({
@@ -304,10 +361,10 @@ class Game {
         voted: [...this.meeting.votes.keys()], mine: this.meeting.votes.get(me.id) ?? null,
       },
       result: this.phase === 'result' ? this.result : null,
-      sabotage: this.sabotage && { room: this.sabotage.room, left: Math.max(0, this.sabotage.until - now) },
+      sabotage: this.sabotage && { station: this.sabotage.station, left: Math.max(0, this.sabotage.until - now) },
       winner: this.winner,
     };
   }
 }
 
-module.exports = { Game, GameError, GRID, TASKS };
+module.exports = { Game, GameError, GRID, TASKS, GAMES, JOKERS };
