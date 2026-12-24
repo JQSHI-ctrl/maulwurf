@@ -1,0 +1,1 @@
+{"name":"maulwurf","version":"1.0.0","private":true,"main":"server.js","scripts":{"start":"node server.js","internet":"node server.js --tunnel","test":"node --test"},"dependencies":{"ws":"^8.23.4"}}

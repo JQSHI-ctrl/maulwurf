@@ -1,0 +1,313 @@
+'use strict';
+// Rules only, no I/O. Methods take `now` (ms).
+const crypto = require('node:crypto');
+
+const GRID = { w: 20, h: 28, floors: 3 };
+const TASKS = ['none', 'numbers', 'wires', 'slider', 'memory', 'hold', 'custom'];
+const DEFAULTS = { saboteurs: 1, tasks: 4, cooldown: 30, talk: 120, sabotage: 90 };
+const LIMITS = { saboteurs: [1, 3], tasks: [1, 12], cooldown: [10, 180], talk: [30, 600], sabotage: [30, 300] };
+const MIN_TASK_MS = 2000;
+const HOST_TIMEOUT_MS = 30_000;
+const IDLE_MS = 5 * 60_000;
+
+class GameError extends Error {}
+const fail = (key) => { throw new GameError(key); };
+const int = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || 0));
+const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+function shuffle(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+class Game {
+  constructor() {
+    this.players = new Map();
+    this.rooms = [];
+    this.settings = { ...DEFAULTS };
+    this.nextId = 1;
+    this.reset();
+  }
+
+  reset() {
+    Object.assign(this, { phase: 'lobby', meeting: null, result: null, sabotage: null, sabotageAt: 0, winner: null });
+  }
+
+  join(name, photo, now) {
+    if (this.phase !== 'lobby') fail('err_started');
+    if (this.players.size >= 20) fail('err_full');
+    const clean = text(name, 16);
+    if (!clean) fail('err_name');
+    const ok = typeof photo === 'string' && photo.length <= 40_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(photo);
+    const p = {
+      id: this.nextId++, token: crypto.randomBytes(16).toString('hex'), name: clean,
+      photo: ok ? photo : null, host: this.players.size === 0, connected: true, seen: now,
+    };
+    this.clear(p);
+    this.players.set(p.id, p);
+    return p;
+  }
+
+  clear(p) {
+    Object.assign(p, { role: 'crew', alive: true, known: true, tasks: [], active: null, readyAt: 0, meetings: 1 });
+  }
+
+  leave(id, now) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.players.delete(id);
+    if (p.host) this.passHost();
+    if (this.phase === 'meeting') {
+      this.meeting.votes.delete(id);
+      this.countIfComplete(now);
+    }
+    if (this.phase !== 'lobby') this.checkWin();
+  }
+
+  passHost() {
+    const all = [...this.players.values()];
+    for (const p of all) p.host = false;
+    const next = all.find((p) => p.connected) ?? all[0];
+    if (next) next.host = true;
+  }
+
+  host(p) { if (!p.host) fail('err_host'); }
+
+  setPlan(p, rooms) {
+    this.host(p);
+    if (this.phase !== 'lobby') fail('err_started');
+    if (!Array.isArray(rooms) || rooms.length > 60) fail('err_plan');
+    const ids = new Set();
+    const codes = new Set();
+    const old = new Map(this.rooms.map((r) => [r.id, r]));
+    this.rooms = rooms.map((r) => {
+      const id = int(r?.id, 1, 1e9);
+      if (ids.has(id)) fail('err_plan');
+      ids.add(id);
+      const x = int(r.x, 0, GRID.w - 1);
+      const y = int(r.y, 0, GRID.h - 1);
+      // Keep a known code so the notes hanging in the house stay valid.
+      let code = old.get(id)?.code ?? String(r.code ?? '');
+      while (!/^\d{3}$/.test(code) || codes.has(code)) code = String(crypto.randomInt(100, 1000));
+      codes.add(code);
+      return {
+        id, code, x, y, floor: int(r.floor, 0, GRID.floors - 1),
+        w: int(r.w, 1, GRID.w - x), h: int(r.h, 1, GRID.h - y),
+        name: text(r.name, 20) || '?', task: TASKS.includes(r.task) ? r.task : 'none', text: text(r.text, 120),
+      };
+    });
+  }
+
+  setSettings(p, s) {
+    this.host(p);
+    if (this.phase !== 'lobby') fail('err_started');
+    for (const [key, [lo, hi]] of Object.entries(LIMITS)) {
+      if (Number.isFinite(s?.[key])) this.settings[key] = int(s[key], lo, hi);
+    }
+  }
+
+  stations() { return this.rooms.filter((r) => r.task !== 'none'); }
+
+  start(p, now) {
+    this.host(p);
+    if (this.phase !== 'lobby') fail('err_started');
+    const stations = this.stations();
+    if (!stations.length) fail('err_stations');
+    const all = shuffle([...this.players.values()]);
+    if (all.length < 3) fail('err_players');
+    this.reset();
+    // Saboteurs must start as the minority.
+    const saboteurs = Math.min(this.settings.saboteurs, Math.floor((all.length - 1) / 2));
+    all.forEach((q, i) => {
+      this.clear(q);
+      q.role = i < saboteurs ? 'mole' : 'crew';
+      q.tasks = shuffle(stations).slice(0, this.settings.tasks).map((r) => ({ room: r.id, done: false }));
+      q.readyAt = now + this.settings.cooldown * 1000;
+    });
+    this.sabotageAt = now + this.settings.cooldown * 1000;
+    this.phase = 'play';
+  }
+
+  playing() { if (this.phase !== 'play') fail('err_now'); }
+
+  // The player typed the code from the note in a room.
+  enter(p, code, now) {
+    this.playing();
+    const room = this.rooms.find((r) => r.code === String(code));
+    if (!room) fail('err_code');
+    if (this.sabotage?.room === room.id && p.alive) {
+      this.sabotage = null;
+      this.sabotageAt = now + this.settings.cooldown * 2000;
+      return;
+    }
+    if (!p.tasks.some((t) => t.room === room.id && !t.done)) fail('err_no_task');
+    p.active = { room: room.id, at: now };
+  }
+
+  done(p, now) {
+    this.playing();
+    if (!p.active || now - p.active.at < MIN_TASK_MS) fail('err_now');
+    p.tasks.find((t) => t.room === p.active.room).done = true;
+    p.active = null;
+    this.checkWin();
+  }
+
+  strike(p, targetId, now) {
+    this.playing();
+    const target = this.players.get(targetId);
+    if (p.role !== 'mole' || !p.alive || !target?.alive || target.role === 'mole') fail('err_now');
+    if (now < p.readyAt) fail('err_wait');
+    target.alive = false;
+    target.active = null;
+    p.readyAt = now + this.settings.cooldown * 1000;
+    this.checkWin();
+  }
+
+  startSabotage(p, now) {
+    this.playing();
+    if (p.role !== 'mole') fail('err_now');
+    if (this.sabotage || now < this.sabotageAt) fail('err_wait');
+    const [room] = shuffle(this.stations());
+    this.sabotage = { room: room.id, until: now + this.settings.sabotage * 1000 };
+  }
+
+  report(p, targetId, now) {
+    this.playing();
+    const body = this.players.get(targetId);
+    if (!p.alive) fail('err_now');
+    if (!body || body.alive || !body.known) fail('err_not_body');
+    this.openMeeting(p, body, now);
+  }
+
+  callMeeting(p, now) {
+    this.playing();
+    if (!p.alive || p.meetings < 1 || this.sabotage) fail('err_now');
+    p.meetings--;
+    this.openMeeting(p, null, now);
+  }
+
+  openMeeting(caller, body, now) {
+    for (const q of this.players.values()) {
+      q.active = null;
+      if (!q.alive) q.known = false; // from now on everyone knows
+    }
+    // `known` true means "others still believe this player is alive".
+    this.sabotage = null;
+    this.phase = 'meeting';
+    this.meeting = { caller: caller.name, body: body?.name ?? null, until: now + this.settings.talk * 1000, votes: new Map() };
+  }
+
+  vote(p, targetId, now) {
+    if (this.phase !== 'meeting' || !p.alive) fail('err_now');
+    if (targetId !== 0 && !this.players.get(targetId)?.alive) fail('err_now');
+    this.meeting.votes.set(p.id, targetId);
+    this.countIfComplete(now);
+  }
+
+  countIfComplete(now) {
+    const voters = [...this.players.values()].filter((q) => q.alive && q.connected);
+    if (voters.every((q) => this.meeting.votes.has(q.id))) this.count(now);
+  }
+
+  count(now) {
+    const tally = new Map();
+    for (const choice of this.meeting.votes.values()) tally.set(choice, (tally.get(choice) ?? 0) + 1);
+    const [first, second] = [...tally].sort((a, b) => b[1] - a[1]);
+    const out = first && first[0] !== 0 && first[1] !== second?.[1] ? this.players.get(first[0]) : null;
+    if (out) Object.assign(out, { alive: false, known: false });
+    this.result = out ? { id: out.id, name: out.name, mole: out.role === 'mole' } : { id: 0 };
+    this.meeting = null;
+    this.phase = 'result';
+    this.resumeAt = now + 8000;
+  }
+
+  checkWin() {
+    if (this.phase === 'lobby' || this.phase === 'end') return;
+    const all = [...this.players.values()];
+    const moles = all.filter((p) => p.alive && p.role === 'mole').length;
+    const crew = all.filter((p) => p.alive && p.role === 'crew').length;
+    const work = all.filter((p) => p.role === 'crew').flatMap((p) => p.tasks);
+    if (!moles) this.end('crew');
+    else if (moles >= crew) this.end('mole');
+    else if (work.length && work.every((t) => t.done)) this.end('crew');
+  }
+
+  end(winner) {
+    this.phase = 'end';
+    this.winner = winner;
+    this.meeting = this.sabotage = null;
+  }
+
+  backToLobby(p) {
+    this.host(p);
+    this.reset();
+    for (const q of this.players.values()) this.clear(q);
+  }
+
+  // A permanently running server must free itself from games everybody walked away from.
+  cleanUp(now) {
+    const all = [...this.players.values()];
+    const gone = all.filter((p) => !p.connected && now - p.seen > IDLE_MS);
+    if (all.length && gone.length === all.length) {
+      this.players.clear();
+      this.reset();
+    } else if (this.phase === 'lobby') {
+      for (const p of gone) this.leave(p.id, now);
+    }
+  }
+
+  tick(now) {
+    this.cleanUp(now);
+    const host = [...this.players.values()].find((p) => p.host);
+    if (host && !host.connected && now - host.seen > HOST_TIMEOUT_MS &&
+        [...this.players.values()].some((p) => p.connected)) this.passHost();
+    if (this.phase === 'play' && this.sabotage && now >= this.sabotage.until) this.end('mole');
+    else if (this.phase === 'meeting' && now >= this.meeting.until) this.count(now);
+    else if (this.phase === 'result' && now >= this.resumeAt) {
+      this.phase = 'play';
+      for (const p of this.players.values()) p.readyAt = now + this.settings.cooldown * 1000;
+      this.sabotageAt = now + this.settings.cooldown * 1000;
+      this.checkWin();
+    }
+  }
+
+  // What one player may see. Roles, deaths and room codes stay secret here.
+  view(me, now) {
+    const over = this.phase === 'end';
+    const crewTasks = [...this.players.values()].filter((p) => p.role === 'crew').flatMap((p) => p.tasks);
+    const seesCodes = me.host && this.phase === 'lobby';
+    return {
+      phase: this.phase,
+      settings: this.settings,
+      rooms: this.rooms.map(({ code, ...r }) => (seesCodes ? { ...r, code } : r)),
+      you: {
+        id: me.id, host: me.host, role: this.phase === 'lobby' ? null : me.role, alive: me.alive,
+        tasks: me.tasks, active: me.active?.room ?? null, meetings: me.meetings,
+        strikeIn: Math.max(0, me.readyAt - now),
+        sabotageIn: me.role === 'mole' ? Math.max(0, this.sabotageAt - now) : 0,
+      },
+      players: [...this.players.values()].map((p) => ({
+        id: p.id, name: p.name, host: p.host, connected: p.connected,
+        // Others learn about a death only at the next meeting.
+        // `out` is what everybody has been told; the mole also knows the rest.
+        alive: over || p.id === me.id || me.role === 'mole' ? p.alive : p.known,
+        out: !p.known,
+        role: over || (me.role === 'mole' && p.role === 'mole' && this.phase !== 'lobby') ? p.role : null,
+      })),
+      progress: crewTasks.length ? crewTasks.filter((t) => t.done).length / crewTasks.length : 0,
+      meeting: this.meeting && {
+        caller: this.meeting.caller, body: this.meeting.body, left: Math.max(0, this.meeting.until - now),
+        voted: [...this.meeting.votes.keys()], mine: this.meeting.votes.get(me.id) ?? null,
+      },
+      result: this.phase === 'result' ? this.result : null,
+      sabotage: this.sabotage && { room: this.sabotage.room, left: Math.max(0, this.sabotage.until - now) },
+      winner: this.winner,
+    };
+  }
+}
+
+module.exports = { Game, GameError, GRID, TASKS };
