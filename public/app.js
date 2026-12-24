@@ -56,7 +56,8 @@ function connect() {
       state = m.state;
       // The host's phone remembers the house for the next time.
       if (first && state.you.host && state.phase === 'lobby' && !state.rooms.length && !state.stations.length) restorePlan();
-      if (state.you.host && state.phase === 'lobby' && (state.rooms.length || state.stations.length)) {
+      // An emptied plan is remembered too, or deleted things would come back.
+      if (state.you.host && state.phase === 'lobby' && (!first || state.rooms.length || state.stations.length)) {
         store.setItem('mw_plan', JSON.stringify({ rooms: state.rooms, stations: state.stations }));
       }
       snapToStation();
@@ -92,6 +93,31 @@ function restorePlan() {
 // One short sentence per task or device.
 const describe = (kind) => t(['mix', 'custom', 'vitals', 'radar', 'hold', 'meet'].includes(kind) ? `desc_${kind}` : `how_${kind}`);
 
+const AREA = { x0: -60, y0: -60, x1: 80, y1: 88 }; // GRID in game.js
+const zoomOf = (node) => node.viewBox.baseVal.width / 20;
+
+// Shows at least the basic 20 x 28 squares and grows with whatever leaves them.
+function fit(node, rooms, stations, points = []) {
+  let x0 = 0, y0 = 0, x1 = 20, y1 = 28;
+  for (const [left, top, right, bottom] of [
+    ...rooms.map((r) => [r.x, r.y, r.x + r.w, r.y + r.h]),
+    ...stations.map((s) => [s.x, s.y, s.x + 1, s.y + 1]),
+    ...points.map((p) => [p.x, p.y, p.x, p.y]),
+  ]) {
+    if (left < 1) x0 = Math.min(x0, Math.floor(left) - 3);
+    if (top < 1) y0 = Math.min(y0, Math.floor(top) - 3);
+    if (right > 19) x1 = Math.max(x1, Math.ceil(right) + 3);
+    if (bottom > 27) y1 = Math.max(y1, Math.ceil(bottom) + 3);
+  }
+  // Keep the shape, so the map never changes its height on the screen.
+  const w = Math.max(x1 - x0, Math.ceil(((y1 - y0) * 5) / 7)), h = Math.max(y1 - y0, (w * 7) / 5);
+  x0 -= Math.floor((w - (x1 - x0)) / 2);
+  y0 -= Math.floor((h - (y1 - y0)) / 2);
+  node.setAttribute('viewBox', `${x0} ${y0} ${w} ${h}`);
+  node.style.setProperty('--k', w / 20);
+  node.style.backgroundSize = `${100 / w}% ${100 / h}%`;
+}
+
 function drawPlan(node, floorsNode, markStation) {
   const { rooms, stations } = state;
   const floors = [...new Set([0, ...rooms.map((r) => r.floor), ...stations.map((s) => s.floor)])].sort();
@@ -106,6 +132,9 @@ function drawPlan(node, floorsNode, markStation) {
       render();
     },
   })));
+  // Not while dragging: the map would slide away under the finger.
+  if (!(node.id === 'editor' && drag)) fit(node, rooms, stations, Walker.position ? [Walker.position] : []);
+  const k = zoomOf(node);
   const items = [];
   const held = (o, kinds) => (node.id === 'editor' && drag && kinds.includes(drag.kind) && drag.id === o.id ? drag.now : o);
   for (const r of rooms.filter((r) => r.floor === floor).map((r) => held(r, ['move', 'size']))) {
@@ -113,15 +142,39 @@ function drawPlan(node, floorsNode, markStation) {
     if (r.name) items.push(svg('text', { x: r.x + 0.3, y: r.y + 1, class: 'name' }, r.name.slice(0, Math.max(3, r.w * 2))));
   }
   for (const s of stations.filter((s) => s.floor === floor).map((s) => held(s, ['station']))) {
-    items.push(svg('circle', { cx: s.x + 0.5, cy: s.y + 0.5, r: 1, class: `station ${markStation(s)}` }));
-    items.push(svg('text', { x: s.x + 0.5, y: s.y + 1, class: 'icon' }, ICONS[s.task]));
+    items.push(svg('circle', { cx: s.x + 0.5, cy: s.y + 0.5, r: k, class: `station ${markStation(s)}` }));
+    items.push(svg('text', { x: s.x + 0.5, y: s.y + 0.5 + 0.5 * k, class: 'icon' }, ICONS[s.task]));
   }
   const sel = node.id === 'editor' && state.you.host && mode === 'rooms' && rooms.find((r) => r.id === selected && r.floor === floor);
   if (sel) {
     const r = held(sel, ['move', 'size']);
-    items.push(svg('circle', { cx: r.x + r.w, cy: r.y + r.h, r: 1, class: 'handle' }), svg('text', { x: r.x + r.w, y: r.y + r.h + 0.45, class: 'icon' }, '⤡'));
+    items.push(svg('circle', { cx: r.x + r.w, cy: r.y + r.h, r: k, class: 'handle' }), svg('text', { x: r.x + r.w, y: r.y + r.h + 0.45 * k, class: 'icon' }, '⤡'));
   }
+  const x = node.id === 'editor' && removeSpot();
+  if (x) items.push(svg('circle', { cx: x.x, cy: x.y, r: 0.9 * k, class: 'del' }), svg('text', { x: x.x, y: x.y + 0.32 * k, class: 'icon' }, '✕'));
   node.replaceChildren(...items);
+}
+
+// The red ✕ next to the selected room or task, so deleting needs no scrolling.
+function removeSpot() {
+  if (!state.you.host || drag?.kind === 'move' || drag?.kind === 'size' || drag?.moved) return null;
+  if (mode === 'rooms') {
+    const r = state.rooms.find((r) => r.id === selected && r.floor === floor);
+    return r && { x: r.x + r.w, y: r.y };
+  }
+  const s = state.stations.find((s) => s.id === picked && s.floor === floor);
+  return s && { x: s.x + 0.5 + 2.1 * zoomOf($('editor')), y: s.y + 0.5 - 1.3 * zoomOf($('editor')) };
+}
+function removeSelected() {
+  if (mode === 'rooms') {
+    const id = selected;
+    selected = null;
+    changePlan(state.rooms.filter((r) => r.id !== id), state.stations);
+  } else {
+    const id = picked;
+    picked = null;
+    changePlan(state.rooms, state.stations.filter((s) => s.id !== id));
+  }
 }
 
 let drag = null; // what the finger is holding: { kind, id, at, orig, now }
@@ -131,20 +184,22 @@ const selectedRoom = () => state.rooms.find((r) => r.id === selected && r.floor 
 
 // What is under the finger? Handles are generous on purpose.
 function hit(at) {
+  const x = removeSpot();
+  if (x && Math.hypot(x.x - at.x, x.y - at.y) < 1.2 * zoomOf($('editor'))) return { kind: 'remove' };
   if (mode === 'tasks') {
-    const s = state.stations.findLast((s) => s.floor === floor && Math.hypot(s.x + 0.5 - at.x, s.y + 0.5 - at.y) < 1.5);
+    const s = state.stations.findLast((s) => s.floor === floor && Math.hypot(s.x + 0.5 - at.x, s.y + 0.5 - at.y) < 1.5 * zoomOf($('editor')));
     return s && { kind: 'station', id: s.id, orig: s };
   }
   const sel = selectedRoom();
-  if (sel && Math.hypot(sel.x + sel.w - at.x, sel.y + sel.h - at.y) < 1.8) return { kind: 'size', id: sel.id, orig: sel };
+  if (sel && Math.hypot(sel.x + sel.w - at.x, sel.y + sel.h - at.y) < 1.8 * zoomOf($('editor'))) return { kind: 'size', id: sel.id, orig: sel };
   const r = state.rooms.findLast((r) => r.floor === floor && at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h);
   return r && { kind: 'move', id: r.id, orig: r };
 }
 function dragged(at) {
   const o = drag.orig;
   const dx = Math.round(at.x - drag.at.x), dy = Math.round(at.y - drag.at.y);
-  if (drag.kind === 'size') return { ...o, w: clamp(o.w + dx, 2, 20 - o.x), h: clamp(o.h + dy, 2, 28 - o.y) };
-  return { ...o, x: clamp(o.x + dx, 0, 20 - (o.w ?? 1)), y: clamp(o.y + dy, 0, 28 - (o.h ?? 1)) };
+  if (drag.kind === 'size') return { ...o, w: clamp(o.w + dx, 2, AREA.x1 - o.x), h: clamp(o.h + dy, 2, AREA.y1 - o.y) };
+  return { ...o, x: clamp(o.x + dx, AREA.x0, AREA.x1 - (o.w ?? 1)), y: clamp(o.y + dy, AREA.y0, AREA.y1 - (o.h ?? 1)) };
 }
 // Show the change at once; the server's answer follows.
 function changePlan(rooms, stations) {
@@ -167,20 +222,22 @@ $('editor').onpointerdown = (e) => {
   const found = hit(down);
   if (!found) return;
   drag = { ...found, at: down, now: found.orig };
+  if (found.kind === 'remove') return;
   if (found.kind === 'station') picked = found.id;
   else selected = found.id;
   $('editor').setPointerCapture(e.pointerId);
   render();
 };
 $('editor').onpointermove = (e) => {
-  if (!drag) return;
+  if (!drag || drag.kind === 'remove') return;
   drag.now = dragged(planPoint($('editor'), e));
+  drag.moved ||= drag.now.x !== drag.orig.x || drag.now.y !== drag.orig.y;
   render();
 };
 $('editor').onpointerup = (e) => {
   if (!down) return;
   const end = planPoint($('editor'), e);
-  const tap = Math.hypot(end.x - down.x, end.y - down.y) < 0.7;
+  const tap = Math.hypot(end.x - down.x, end.y - down.y) < 0.7 * zoomOf($('editor'));
   const held = drag;
   down = drag = null;
   if (placing) {
@@ -188,17 +245,21 @@ $('editor').onpointerup = (e) => {
     placing = false;
     Walker.place(floor, end.x, end.y);
     render();
+  } else if (held?.kind === 'remove') {
+    if (tap) removeSelected();
   } else if (held) {
     if (held.kind === 'station') changePlan(state.rooms, swap(state.stations, held.now));
     else changePlan(swap(state.rooms, held.now), state.stations);
   } else if (tap && mode === 'tasks') {
     picked = nextId(state.stations);
-    changePlan(state.rooms, [...state.stations, { id: picked, floor, x: clamp(Math.floor(end.x), 0, 19), y: clamp(Math.floor(end.y), 0, 27), task: brush, text: '' }]);
+    changePlan(state.rooms, [...state.stations, { id: picked, floor, x: clamp(Math.floor(end.x), AREA.x0, AREA.x1 - 1), y: clamp(Math.floor(end.y), AREA.y0, AREA.y1 - 1), task: brush, text: '' }]);
   } else if (tap) {
     selected = null;
     render();
   }
 };
+// While a room or task is being dragged the page must not scroll along.
+$('editor').addEventListener('touchmove', (e) => { if (drag && drag.kind !== 'remove') e.preventDefault(); }, { passive: false });
 $('editor').onpointercancel = () => { down = drag = null; render(); };
 
 // A new room appears ready-made at the first free spot.
@@ -217,8 +278,8 @@ function addRoom() {
 function nudge(dx, dy, dw, dh) {
   const r = selectedRoom();
   if (!r) return;
-  const w = clamp(r.w + dw, 2, 20 - r.x), h = clamp(r.h + dh, 2, 28 - r.y);
-  changePlan(swap(state.rooms, { ...r, w, h, x: clamp(r.x + dx, 0, 20 - w), y: clamp(r.y + dy, 0, 28 - h) }), state.stations);
+  const w = clamp(r.w + dw, 2, AREA.x1 - r.x), h = clamp(r.h + dh, 2, AREA.y1 - r.y);
+  changePlan(swap(state.rooms, { ...r, w, h, x: clamp(r.x + dx, AREA.x0, AREA.x1 - w), y: clamp(r.y + dy, AREA.y0, AREA.y1 - h) }), state.stations);
 }
 $('addRoom').onclick = addRoom;
 for (const b of document.querySelectorAll('[data-nudge]')) b.onclick = () => nudge(...b.dataset.nudge.split(',').map(Number));
@@ -226,10 +287,10 @@ for (const b of document.querySelectorAll('[data-nudge]')) b.onclick = () => nud
 const editRoom = (changes) => savePlan(state.rooms.map((r) => (r.id === selected ? { ...r, ...changes } : r)), state.stations);
 const editStation = (changes) => savePlan(state.rooms, state.stations.map((s) => (s.id === picked ? { ...s, ...changes } : s)));
 $('roomName').onchange = () => editRoom({ name: $('roomName').value });
-$('roomDelete').onclick = () => { savePlan(state.rooms.filter((r) => r.id !== selected), state.stations); selected = null; };
+$('roomDelete').onclick = removeSelected;
 $('stationTask').onchange = () => editStation({ task: $('stationTask').value });
 $('stationText').onchange = () => editStation({ text: $('stationText').value });
-$('stationDelete').onclick = () => { savePlan(state.rooms, state.stations.filter((s) => s.id !== picked)); picked = null; };
+$('stationDelete').onclick = removeSelected;
 $('modeRooms').onclick = () => { mode = 'rooms'; picked = null; render(); };
 $('modeTasks').onclick = () => { mode = 'tasks'; selected = null; render(); };
 
@@ -293,7 +354,8 @@ function goToMeet() {
 }
 const planPoint = (node, e) => {
   const box = node.getBoundingClientRect();
-  return { x: ((e.clientX - box.left) / box.width) * 20, y: ((e.clientY - box.top) / box.height) * 28 };
+  const view = node.viewBox.baseVal;
+  return { x: view.x + ((e.clientX - box.left) / box.width) * view.width, y: view.y + ((e.clientY - box.top) / box.height) * view.height };
 };
 $('locate').onclick = async () => {
   placing = true;
@@ -359,8 +421,8 @@ $('cornerBtn').onclick = () => {
   const here = { floor, x: Math.round(me.x), y: Math.round(me.y) };
   if (!corner || corner.floor !== floor) corner = here;
   else {
-    const w = clamp(Math.abs(here.x - corner.x), 2, 20), h = clamp(Math.abs(here.y - corner.y), 2, 28);
-    const x = clamp(Math.min(here.x, corner.x), 0, 20 - w), y = clamp(Math.min(here.y, corner.y), 0, 28 - h);
+    const w = clamp(Math.abs(here.x - corner.x), 2, 80), h = clamp(Math.abs(here.y - corner.y), 2, 88);
+    const x = clamp(Math.min(here.x, corner.x), AREA.x0, AREA.x1 - w), y = clamp(Math.min(here.y, corner.y), AREA.y0, AREA.y1 - h);
     corner = null;
     selected = nextId(state.rooms);
     changePlan([...state.rooms, { id: selected, floor, x, y, w, h, name: `${t('room')} ${selected}` }], state.stations);
@@ -370,7 +432,7 @@ $('cornerBtn').onclick = () => {
 $('placeHere').onclick = () => {
   const me = Walker.position;
   picked = nextId(state.stations);
-  changePlan(state.rooms, [...state.stations, { id: picked, floor, x: clamp(Math.floor(me.x), 0, 19), y: clamp(Math.floor(me.y), 0, 27), task: brush, text: '' }]);
+  changePlan(state.rooms, [...state.stations, { id: picked, floor, x: clamp(Math.floor(me.x), AREA.x0, AREA.x1 - 1), y: clamp(Math.floor(me.y), AREA.y0, AREA.y1 - 1), task: brush, text: '' }]);
 };
 
 // ---------- opening by being close ----------
@@ -426,6 +488,7 @@ function renderTool() {
         svg('text', { x: r.x + 0.3, y: r.y + 1, class: 'name' }, r.name));
     }
     for (const d of tool.dots.filter((d) => d.floor === toolFloor)) plan.append(svg('circle', { cx: d.x, cy: d.y, r: 0.7, class: d.you ? 'me' : 'dot' }));
+    fit(plan, state.rooms, [], tool.dots);
     const floors = [...new Set([0, ...state.rooms.map((r) => r.floor), ...tool.dots.map((d) => d.floor)])].sort();
     return [
       ...(floors.length > 1 ? [el('div', { className: 'floors' }, ...floors.map((f) => el('button', {

@@ -44,7 +44,7 @@ progress::-moz-progress-bar { background:var(--good); }
 .plan rect.room { fill:#2a3075; stroke:#8b93ff; stroke-width:.14; }
 .plan rect.sel { stroke:var(--accent); stroke-width:.35; }
 .plan rect.task { fill:#6b4a12; stroke:var(--accent); } .plan rect.alarm-room { fill:#a5202f; animation:blink .6s infinite alternate; }
-.plan text { fill:var(--text); font-size:.85px; font-weight:700; text-anchor:middle; pointer-events:none; }
+.plan text { fill:var(--text); font-size:calc(.85px * var(--k, 1)); font-weight:700; text-anchor:middle; pointer-events:none; }
 .plan text.icon { font-size:1.6px; }
 .face { width:38px; height:38px; border-radius:50%; object-fit:cover; background:#4a52a8; border:2px solid #fff; flex:none; vertical-align:middle; }
 .face.big { display:block; width:96px; height:96px; margin:8px auto; }
@@ -89,13 +89,13 @@ progress::-moz-progress-bar { background:var(--good); }
 #toast { position:fixed; z-index:70; left:12px; right:12px; bottom:20px; background:var(--accent); color:#201500; font-weight:800; text-align:center; padding:12px; border-radius:14px; animation:pop .25s ease-out; }
 #editTools button.on, #palette button.on { border-color:var(--accent); background:#4a3a12; }
 #palette { display:grid; grid-template-columns:repeat(6, 1fr); gap:6px; } #palette button { padding:0; margin:0; font-size:24px; }
-.plan text.name { text-anchor:start; font-size:.75px; fill:var(--muted); }
+.plan text.name { text-anchor:start; font-size:calc(.75px * var(--k, 1)); fill:var(--muted); }
 .plan circle.station { fill:#2b2f66; stroke:#fff; stroke-width:.1; }
 .plan circle.sel { stroke:var(--accent); stroke-width:.35; }
 .plan circle.task { fill:#b97d0c; stroke:#ffe08a; stroke-width:.25; }
 .plan circle.locked { fill:#666; }
 .plan circle.alarm-room { fill:#e0303f; animation:blink .6s infinite alternate; }
-.plan text.icon { font-size:1.25px; }
+.plan text.icon { font-size:calc(1.25px * var(--k, 1)); }
 #jokers { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
 #jokers button { margin:0; padding:8px; line-height:1.2; } #jokers small { display:block; color:var(--muted); font-weight:400; font-size:12px; }
 #jokers button.pick { grid-column:1 / -1; }
@@ -134,3 +134,7 @@ progress::-moz-progress-bar { background:var(--good); }
 .codebar input { font-size:24px; text-align:center; letter-spacing:6px; min-width:0; } .codebar { padding:6px 10px; }
 .modes button.on { border-color:var(--accent); background:#4a3a12; }
 @media print { body { background:#fff; } body * { visibility:hidden; } #notes, #notes * { visibility:visible; color:#000; } #notes { position:absolute; top:0; left:0; right:0; } #notes li { background:none; border:2px dashed #000; font-size:28px; padding:24px; } }
+/* Touches go to the map itself: its shapes are redrawn while a finger is down,
+   and a finger on a removed shape would scroll the page. */
+#editor * { pointer-events:none; }
+.plan circle.del { fill:var(--bad); stroke:#fff; stroke-width:.12; }

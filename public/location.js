@@ -11,15 +11,17 @@ const Walker = (() => {
   let cell = () => 0.5; // metres per grid square
   let changed = () => {};
 
-  const clamp = (v, hi) => Math.min(hi, Math.max(0, v));
+  // The same limits as GRID in game.js.
+  const clampX = (v) => Math.min(80, Math.max(-60, v));
+  const clampY = (v) => Math.min(88, Math.max(-60, v));
   const angle = () => (heading === null || zero === null ? null : (heading - zero + 360) % 360);
 
   function step() {
     const a = angle();
     if (!me || a === null) return;
     const d = STEP_M / cell();
-    me.x = clamp(me.x + Math.sin((a * Math.PI) / 180) * d, 20);
-    me.y = clamp(me.y - Math.cos((a * Math.PI) / 180) * d, 28);
+    me.x = clampX(me.x + Math.sin((a * Math.PI) / 180) * d);
+    me.y = clampY(me.y - Math.cos((a * Math.PI) / 180) * d);
     changed();
   }
 
@@ -59,7 +61,7 @@ const Walker = (() => {
     listen,
     step,
     init(opts) { cell = opts.cell; changed = opts.changed; },
-    place(floor, x, y) { me = { floor, x: clamp(x, 20), y: clamp(y, 28) }; changed(); },
+    place(floor, x, y) { me = { floor, x: clampX(x), y: clampY(y) }; changed(); },
     // Remember which way "up on the plan" is. False if no compass answered.
     calibrate() { zero = heading; return zero !== null; },
     reset() { me = zero = null; },
