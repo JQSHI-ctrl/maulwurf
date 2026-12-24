@@ -305,16 +305,14 @@ function sendPos(force) {
   lastPos = Date.now();
   send({ type: 'pos', floor: me.floor, x: me.x, y: me.y });
 }
-// With notes, a typed code proves where you are and moves the dot there.
+// Whoever opens a station is standing there, so the dot jumps to it.
 let snapped = null;
-let typed = false;
 function snapToStation() {
   const { you } = state;
   const id = you.viewing?.station ?? (you.active === null ? null : you.tasks[you.active].station);
   if (id === snapped) return;
   snapped = id;
-  const s = id !== null && typed && stationById(id);
-  if (id !== null) typed = false;
+  const s = id !== null && stationById(id);
   if (s) { Walker.place(s.floor, s.x + 0.5, s.y + 0.5); floor = s.floor; sendPos(true); }
 }
 let drawQueued = false;
@@ -551,7 +549,7 @@ function render() {
 function renderLobby() {
   const { you, players, settings } = state;
   fill($('players'), [players, photos.size], () => players.map((p) =>
-    el('li', { className: p.connected ? '' : 'off' }, face(p.id), `${p.host ? '👑 ' : ''}${p.name}`)));
+    el('li', { className: p.connected ? '' : 'off' }, face(p.id), `${p.host ? '👑 ' : p.bot ? '🤖 ' : ''}${p.name}`)));
   $('editTools').hidden = !you.host;
   $('editHint').textContent = t(!you.host ? 'view_hint' : mode === 'rooms' ? 'edit_hint' : 'place_hint');
   $('editor').classList.toggle('editable', you.host);
@@ -820,10 +818,12 @@ $('join').onclick = () => {
 };
 $('lang').onclick = () => { lang = lang === 'de' ? 'en' : 'de'; store.setItem('mw_lang', lang); applyLanguage(); render(); };
 $('start').onclick = () => send({ type: 'start' });
+$('addBot').onclick = () => send({ type: 'addBot' });
+$('removeBots').onclick = () => send({ type: 'removeBots' });
 $('modeFree').onclick = () => send({ type: 'settings', settings: { notes: 0 } });
 $('modeNotes').onclick = () => send({ type: 'settings', settings: { notes: 1 } });
 $('print').onclick = () => print();
-$('enter').onclick = () => { typed = true; send({ type: 'enter', code: $('code').value.trim() }); $('code').value = ''; $('code').blur(); };
+$('enter').onclick = () => { send({ type: 'enter', code: $('code').value.trim() }); $('code').value = ''; $('code').blur(); };
 $('taskCancel').onclick = () => send({ type: 'cancel' });
 $('sabotage').onclick = () => send({ type: 'sabotage' });
 $('report').onclick = () => { reporting = !reporting; render(); };
