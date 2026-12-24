@@ -206,6 +206,23 @@ test('bots never host and leave with the last person', () => {
   assert.strictEqual(g.players.size, 0);
 });
 
+test('leaving a running round keeps the seat; dead players come back as ghosts', () => {
+  const { g, crew } = setup();
+  const [a, b] = crew;
+  const token = a.token;
+  a.alive = false;
+  g.leave(a.id, 0);
+  assert.ok(g.players.has(a.id));
+  assert.throws(() => g.join('nobody', null, 0), /err_started/);
+  const back = g.join(a.name.toUpperCase(), null, 0);
+  assert.strictEqual(back, a);
+  assert.strictEqual(back.alive, false);
+  assert.notStrictEqual(back.token, token);
+  assert.throws(() => g.join(b.name, null, 0), /err_started/); // still connected
+  g.leave(b.id, 0);
+  assert.strictEqual(g.join(b.name, null, 0).alive, true);
+});
+
 test('an abandoned game is cleared, the house stays', () => {
   const { g, all } = setup();
   for (const p of all) Object.assign(p, { connected: false, seen: 0 });
