@@ -452,7 +452,7 @@ const openButton = (s, label) => el('button', {
 function renderTasks() {
   const { you, locked, sabotage, stations } = state;
   const near = stations.filter(isNear).map((s) => s.id);
-  fill($('tasks'), [you.tasks, locked, stations, near], () => you.tasks.map((x) => {
+  fill($('tasks'), [you.tasks, locked, stations, state.rooms, near, withNotes()], () => you.tasks.map((x) => {
     const s = stationById(x.station);
     return el('li', { className: x.done ? 'done' : near.includes(s.id) ? 'near' : '' }, el('span', { className: 'task-icon' }, x.done ? '✅' : locked.includes(x.station) ? '🔒' : ICONS[x.kind]),
       el('span', { className: 'grow' }, el('b', {}, roomOf(s)), el('small', {}, `${t(`task_${x.kind}`)} · ${t('floor')} ${s.floor}`)),
@@ -464,6 +464,24 @@ function renderTasks() {
       ...(you.alive && !locked.includes(s.id) && !withNotes() ? [openButton(s)] : []))));
   const broken = you.alive && sabotage && !withNotes() && stationById(sabotage.station);
   fill($('fix'), [broken?.id, near], () => (broken ? [openButton(broken, t(isNear(broken) ? 'repair' : 'repair_anyway'))] : []));
+  renderAction(broken);
+}
+
+// Standing at a spot puts its button at the bottom of the screen, wherever you have scrolled.
+function renderAction(broken) {
+  const { you, locked, stations } = state;
+  const here = withNotes() ? [] : stations.filter((s) => !isMeet(s) && isNear(s));
+  const mine = (s) => you.tasks.find((x) => x.station === s.id && !x.done);
+  const spot = here.find((s) => s.id === broken?.id) ?? here.find((s) => mine(s) && !locked.includes(s.id))
+    ?? here.find((s) => isTool(s) && you.alive && !locked.includes(s.id));
+  const note = spot || !here.length ? null : here.some((s) => locked.includes(s.id)) ? 'locked_here' : 'no_task_here';
+  fill($('action'), [spot?.id, note, broken?.id, mine(spot ?? {})?.kind], () => {
+    if (note) return [el('p', { textContent: t(note) })];
+    if (!spot) return [];
+    const kind = mine(spot)?.kind ?? spot.task;
+    const label = spot.id === broken?.id ? t('repair') : `${ICONS[kind]} ${t(`task_${kind}`)}: ${t('open')}`;
+    return [openButton(spot, label)];
+  });
 }
 
 // ---------- devices ----------

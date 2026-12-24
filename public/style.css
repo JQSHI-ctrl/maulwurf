@@ -138,3 +138,9 @@ progress::-moz-progress-bar { background:var(--good); }
    and a finger on a removed shape would scroll the page. */
 #editor * { pointer-events:none; }
 .plan circle.del { fill:var(--bad); stroke:#fff; stroke-width:.12; }
+#action { position:fixed; left:12px; right:12px; bottom:12px; z-index:30; }
+#action button { width:100%; min-height:60px; font-size:18px; }
+#action p { margin:0; padding:12px; text-align:center; background:var(--card); border:2px solid var(--line); border-radius:16px; }
+#play { padding-bottom:90px; }
+/* Map shapes are redrawn all the time; a tap must not get lost on one that just vanished. */
+.plan * { pointer-events:none; }
