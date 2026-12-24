@@ -67,13 +67,29 @@ class Game {
   }
 
   clear(p) {
-    Object.assign(p, { role: 'crew', alive: true, known: true, tasks: [], active: null, readyAt: 0, meetings: 1, jokers: [], jokerAt: 0, pos: null, viewing: null, toolAt: 0 });
+    Object.assign(p, { role: 'crew', alive: true, known: true, tasks: [], active: null, readyAt: 0, meetings: 1, jokers: [], jokerAt: 0, pos: null, viewing: null, toolAt: 0, diedAt: 0, workUntil: 0 });
+  }
+
+  // Computer players, so one person can try the game alone.
+  addBot(p, now) {
+    this.host(p);
+    let n = 1;
+    while ([...this.players.values()].some((q) => q.name === `Bot ${n}`)) n++;
+    this.join(`Bot ${n}`, null, now).bot = true;
+  }
+
+  removeBots(p, now) {
+    this.host(p);
+    if (this.phase !== 'lobby') fail('err_started');
+    for (const q of [...this.players.values()]) if (q.bot) this.leave(q.id, now);
   }
 
   leave(id, now) {
     const p = this.players.get(id);
     if (!p) return;
     this.players.delete(id);
+    // Bots never stay behind on their own.
+    if ([...this.players.values()].every((q) => q.bot)) { this.players.clear(); return this.reset(); }
     if (p.host) this.passHost();
     if (this.phase === 'meeting') {
       this.meeting.votes.delete(id);
@@ -85,7 +101,7 @@ class Game {
   passHost() {
     const all = [...this.players.values()];
     for (const p of all) p.host = false;
-    const next = all.find((p) => p.connected) ?? all[0];
+    const next = all.find((p) => p.connected && !p.bot) ?? all.find((p) => !p.bot);
     if (next) next.host = true;
   }
 
@@ -246,6 +262,7 @@ class Game {
     if (p.role !== 'mole' || !p.alive || !target?.alive || target.role === 'mole') fail('err_now');
     if (now < p.readyAt) fail('err_wait');
     target.alive = false;
+    target.diedAt = now;
     target.active = target.viewing = null;
     p.readyAt = now + this.settings.cooldown * 1000;
     this.checkWin();
@@ -362,7 +379,7 @@ class Game {
 
   // A permanently running server must free itself from games everybody walked away from.
   cleanUp(now) {
-    const all = [...this.players.values()];
+    const all = [...this.players.values()].filter((p) => !p.bot);
     const gone = all.filter((p) => !p.connected && now - p.seen > IDLE_MS);
     if (all.length && gone.length === all.length) {
       this.players.clear();
@@ -372,8 +389,65 @@ class Game {
     }
   }
 
+  // Called once a second: bots walk, work, report and vote.
+  runBots(now) {
+    const all = [...this.players.values()];
+    const bots = all.filter((p) => p.bot);
+    if (!bots.length) return;
+    if (this.phase === 'meeting') {
+      if (now < this.meeting.until - this.settings.talk * 1000 + 8000) return;
+      for (const bot of bots) {
+        if (this.phase !== 'meeting' || !bot.alive || this.meeting.votes.has(bot.id)) continue;
+        const others = all.filter((q) => q.alive && q !== bot);
+        const pick = Math.random() < 0.5 || !others.length ? 0 : others[crypto.randomInt(others.length)].id;
+        this.vote(bot, pick, now);
+      }
+      return;
+    }
+    const meet = this.stations.find((s) => s.task === MEET);
+    const middle = (s) => ({ floor: s.floor, x: s.x + 0.5, y: s.y + 0.5 });
+    const near = (a, b) => a && b && a.floor === b.floor && Math.hypot(a.x - b.x, a.y - b.y) <= 2;
+    const fixer = bots.find((q) => q.alive && q.role === 'crew');
+    for (const bot of bots) {
+      if (this.phase !== 'play') return;
+      bot.pos ??= middle(meet);
+      // A body stays where it is until it has been found.
+      if (!bot.alive && bot.known) continue;
+      const body = all.find((q) => !q.alive && q.known && q.pos);
+      if (bot.alive && bot.role === 'crew' && body && near(bot.pos, body.pos) && now >= this.silentUntil) {
+        this.report(bot, body.id, now);
+        return;
+      }
+      const alarm = this.sabotage && bot === fixer && this.sabotage.until - now < (this.settings.sabotage - 10) * 1000
+        && this.stations.find((s) => s.id === this.sabotage.station);
+      const hunting = bot.alive && bot.role === 'mole' && now >= bot.readyAt;
+      const prey = hunting && all.find((q) => q.alive && q.role === 'crew' && q.pos);
+      const task = bot.tasks.find((t) => !t.done);
+      const station = task && this.stations.find((s) => s.id === task.station);
+      let goal = station ? middle(station) : middle(meet);
+      // Nobody came across the body for a while: go and look.
+      if (bot === fixer && body && now - body.diedAt > 20_000) goal = body.pos;
+      if (prey) goal = prey.pos;
+      if (alarm) goal = middle(alarm);
+      const dx = goal.x - bot.pos.x, dy = goal.y - bot.pos.y, far = Math.hypot(dx, dy);
+      const step = Math.min(1, 1.5 / (far || 1));
+      bot.pos = { floor: goal.floor, x: bot.pos.x + dx * step, y: bot.pos.y + dy * step };
+      if (prey && near(bot.pos, prey.pos)) this.strike(bot, prey.id, now);
+      else if (alarm && near(bot.pos, goal)) this.open(bot, alarm, now);
+      else if (station && !alarm && !prey && near(bot.pos, middle(station))) {
+        bot.workUntil ||= now + 45_000; // slow enough to leave you time to play
+        if (now >= bot.workUntil) {
+          task.done = true;
+          bot.workUntil = 0;
+          this.checkWin();
+        }
+      }
+    }
+  }
+
   tick(now) {
     this.cleanUp(now);
+    if (this.phase === 'play' || this.phase === 'meeting') this.runBots(now);
     const host = [...this.players.values()].find((p) => p.host);
     if (host && !host.connected && now - host.seen > HOST_TIMEOUT_MS &&
         [...this.players.values()].some((p) => p.connected)) this.passHost();
@@ -411,7 +485,7 @@ class Game {
         sabotageIn: me.role === 'mole' ? Math.max(0, this.sabotageAt - now) : 0,
       },
       players: [...this.players.values()].map((p) => ({
-        id: p.id, name: p.name, host: p.host, connected: p.connected,
+        id: p.id, name: p.name, host: p.host, connected: p.connected, bot: !!p.bot,
         // Others learn about a death only at the next meeting.
         // `out` is what everybody has been told; the mole also knows the rest.
         alive: over || p.id === me.id || me.role === 'mole' ? p.alive : p.known,

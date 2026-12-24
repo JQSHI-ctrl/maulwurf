@@ -66,6 +66,8 @@ function handle(ws, msg) {
     case 'plan': game.setPlan(me, msg.rooms, msg.stations); break;
     case 'joker': game.joker(me, msg.name, msg.station, now); break;
     case 'settings': game.setSettings(me, msg.settings); break;
+    case 'addBot': game.addBot(me, now); break;
+    case 'removeBots': game.removeBots(me, now); break;
     case 'start': game.start(me, now); break;
     case 'enter': game.enter(me, msg.code, now); break;
     case 'use': game.use(me, msg.station, now); break;

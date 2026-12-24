@@ -40,6 +40,8 @@ echte Aufgaben. „Überraschung“ gibt jedem Raum wechselnde Spiele.
 - **Aufgaben öffnen:** ab 1 m Abstand mit „Öffnen“; ist eine Wand im Weg, mit „Trotzdem öffnen“.
 - **Mit Zetteln (zweiter Modus):** Der Host stellt „Mit Zetteln“ ein, druckt die Codes und hängt sie auf. Dann öffnen
   Aufgaben nur mit dem Code.
+- **Allein testen:** Der Host kann in der Lobby Bots dazuholen (mindestens drei Spieler). Sie laufen, erledigen
+  Aufgaben, melden Gefundene und stimmen ab.
 - **Garten:** Läufst du über den Rand hinaus oder schiebst einen Raum dorthin, wird die Karte größer.
 - **Attrappen:** Der Maulwurf hat Aufgaben, die echt aussehen, aber nicht zum Fortschritt zählen.
 - **Herzmonitor und Lagekarte** werden wie Aufgaben platziert und für 15 s geöffnet.
