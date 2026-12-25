@@ -1,7 +1,7 @@
 'use strict';
 // The mini games. Each one fills `box` and calls finish() once when solved.
 // box leaves the page when the task is closed, which ends all timers.
-const ICONS = { mix: '🎲', numbers: '🔢', wires: '🔌', card: '💳', download: '📡', rocks: '☄️', trash: '🗑️', calibrate: '🎯', simon: '🚦', wipe: '🧽', switches: '💡', slider: '🎚️', memory: '🧠', hold: '✋', pairs: '🧦', math: '➗', plants: '🪴', maze: '🧩', colors: '🎨', screws: '🔩', odd: '👀', order: '📚', vitals: '❤️', radar: '🗺️', meet: '🚩', custom: '🏠' };
+const ICONS = { mix: '🎲', numbers: '🔢', wires: '🔌', card: '💳', download: '📡', rocks: '☄️', trash: '🗑️', calibrate: '🎯', simon: '🚦', wipe: '🧽', switches: '💡', slider: '🎚️', memory: '🧠', hold: '✋', pairs: '🧦', math: '➗', plants: '🪴', maze: '🧩', colors: '🎨', screws: '🔩', odd: '👀', order: '📚', sprint: '⏱️', cams: '📹', vitals: '❤️', radar: '🗺️', meet: '🚩', custom: '🏠' };
 
 const GAMES = (() => {
   const random = (n) => Math.floor(Math.random() * n);

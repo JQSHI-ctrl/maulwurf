@@ -2,11 +2,13 @@
 const $ = (id) => document.getElementById(id);
 // ?test keeps the session per tab, so one computer can play several people.
 const store = new URLSearchParams(location.search).has('test') ? sessionStorage : localStorage;
-let lang = store.getItem('mw_lang') || (navigator.language.startsWith('de') ? 'de' : 'en');
+const LANGS = ['de', 'en', 'pt'];
+const guess = navigator.language.slice(0, 2);
+let lang = store.getItem('mw_lang') || (LANGS.includes(guess) ? guess : 'en');
 let token = store.getItem('mw_token');
 let photo = store.getItem('mw_photo');
 let ws, state = null, floor = 0, selected = null, reporting = false, jokerLock = false;
-let wasAlive = true, bannerKey = '';
+let bannerKey = '';
 const photos = new Map();
 
 const t = (key, vars = {}) => String(I18N[lang][key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k]);
@@ -60,7 +62,6 @@ function connect() {
       if (state.you.host && state.phase === 'lobby' && (!first || state.rooms.length || state.stations.length)) {
         store.setItem('mw_plan', JSON.stringify({ rooms: state.rooms, stations: state.stations }));
       }
-      snapToStation();
       render();
       effects();
     }
@@ -72,12 +73,25 @@ let mode = 'rooms';   // what a touch on the editor does: draw rooms or place ta
 let brush = 'mix';    // task type that gets placed next
 let picked = null;    // selected station
 
+const WAY = '~way';
 const inRoom = (s) => (r) => r.floor === s.floor && s.x >= r.x && s.x < r.x + r.w && s.y >= r.y && s.y < r.y + r.h;
 const roomOf = (s, rooms = state.rooms) => rooms.findLast(inRoom(s))?.name ?? t('outside');
 const stationById = (id) => state.stations.find((s) => s.id === id);
-const isTool = (s) => s.task === 'vitals' || s.task === 'radar';
+const zoneName = (key) => (key === WAY ? t('on_way') : state.zones.find((z) => z.key === key)?.name || t('outside'));
+const isTool = (s) => ['cams', 'vitals', 'radar'].includes(s.task);
 const isMeet = (s) => s.task === 'meet';
 const savePlan = (rooms, stations) => send({ type: 'plan', rooms, stations });
+
+// Every task belongs to one of these groups.
+const CATEGORIES = {
+  watch: ['cams', 'vitals', 'radar'],
+  time: ['sprint'],
+  tech: ['wires', 'card', 'download', 'rocks', 'calibrate', 'simon', 'switches', 'numbers', 'slider', 'screws', 'hold'],
+  house: ['trash', 'wipe', 'plants', 'pairs', 'order', 'custom'],
+  brain: ['memory', 'math', 'maze', 'colors', 'odd'],
+  other: ['mix', 'meet'],
+};
+const categoryOf = (kind) => Object.keys(CATEGORIES).find((c) => CATEGORIES[c].includes(kind));
 
 function restorePlan() {
   const saved = JSON.parse(store.getItem('mw_plan') || 'null');
@@ -91,18 +105,17 @@ function restorePlan() {
 }
 
 // One short sentence per task or device.
-const describe = (kind) => t(['mix', 'custom', 'vitals', 'radar', 'hold', 'meet'].includes(kind) ? `desc_${kind}` : `how_${kind}`);
+const describe = (kind) => t(['mix', 'custom', 'cams', 'vitals', 'radar', 'hold', 'meet', 'sprint'].includes(kind) ? `desc_${kind}` : `how_${kind}`);
 
 const AREA = { x0: -60, y0: -60, x1: 80, y1: 88 }; // GRID in game.js
 const zoomOf = (node) => node.viewBox.baseVal.width / 20;
 
 // Shows at least the basic 20 x 28 squares and grows with whatever leaves them.
-function fit(node, rooms, stations, points = []) {
+function fit(node, rooms, stations) {
   let x0 = 0, y0 = 0, x1 = 20, y1 = 28;
   for (const [left, top, right, bottom] of [
     ...rooms.map((r) => [r.x, r.y, r.x + r.w, r.y + r.h]),
     ...stations.map((s) => [s.x, s.y, s.x + 1, s.y + 1]),
-    ...points.map((p) => [p.x, p.y, p.x, p.y]),
   ]) {
     if (left < 1) x0 = Math.min(x0, Math.floor(left) - 3);
     if (top < 1) y0 = Math.min(y0, Math.floor(top) - 3);
@@ -113,34 +126,48 @@ function fit(node, rooms, stations, points = []) {
   const w = Math.max(x1 - x0, Math.ceil(((y1 - y0) * 5) / 7)), h = Math.max(y1 - y0, (w * 7) / 5);
   x0 -= Math.floor((w - (x1 - x0)) / 2);
   y0 -= Math.floor((h - (y1 - y0)) / 2);
-  node.setAttribute('viewBox', `${x0} ${y0} ${w} ${h}`);
+  setView(node, x0, y0, w, h);
+}
+function setView(node, x, y, w, h) {
+  node.setAttribute('viewBox', `${x} ${y} ${w} ${h}`);
   node.style.setProperty('--k', w / 20);
-  node.style.backgroundSize = `${100 / w}% ${100 / h}%`;
 }
 
-function drawPlan(node, floorsNode, markStation) {
+const zoneKey = (name) => name.toLowerCase();
+// Rooms with one name are drawn as one shape: outlines first, the fills cover the inner lines.
+function drawRooms(rooms, here) {
+  const zones = new Map();
+  for (const r of rooms) zones.set(zoneKey(r.name), [...(zones.get(zoneKey(r.name)) ?? []), r]);
+  const items = [];
+  for (const [key, parts] of zones) {
+    const box = (r, cls) => svg('rect', { x: r.x, y: r.y, width: r.w, height: r.h, class: `${cls} ${key === here ? 'here' : ''}` });
+    items.push(...parts.map((r) => box(r, 'edge')), ...parts.map((r) => box(r, 'room')));
+  }
+  for (const parts of zones.values()) {
+    const r = parts.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
+    items.push(svg('text', { x: r.x + 0.3, y: r.y + 1, class: 'name' }, r.name));
+  }
+  return items;
+}
+
+function floorsOf() {
+  return [...new Set([0, ...state.rooms.map((r) => r.floor), ...state.stations.map((s) => s.floor)])].sort();
+}
+
+function drawPlan(node, floorsNode, markStation, here) {
   const { rooms, stations } = state;
-  const floors = [...new Set([0, ...rooms.map((r) => r.floor), ...stations.map((s) => s.floor)])].sort();
-  if (node.id === 'editor' && state.you.host) floors.splice(0, floors.length, 0, 1, 2);
+  const floors = node.id === 'editor' && state.you.host ? [0, 1, 2] : floorsOf();
   if (!floors.includes(floor)) floor = 0;
   fill(floorsNode, [floors, floor], () => floors.length < 2 ? [] : floors.map((f) => el('button', {
     textContent: `${t('floor')} ${f}`, className: f === floor ? 'on' : '',
-    onclick: () => {
-      floor = f; selected = picked = null;
-      const me = Walker.position;
-      if (node.id === 'editor' && me) Walker.place(f, me.x, me.y);
-      render();
-    },
+    onclick: () => { floor = f; selected = picked = null; render(); },
   })));
   // Not while dragging: the map would slide away under the finger.
-  if (!(node.id === 'editor' && drag)) fit(node, rooms, stations, Walker.position ? [Walker.position] : []);
+  if (node.id === 'editor' ? !drag : !view) fit(node, rooms, stations);
+  else if (node.id === 'map') applyView();
   const k = zoomOf(node);
-  const items = [];
   const held = (o, kinds) => (node.id === 'editor' && drag && kinds.includes(drag.kind) && drag.id === o.id ? drag.now : o);
-  for (const r of rooms.filter((r) => r.floor === floor).map((r) => held(r, ['move', 'size']))) {
-    items.push(svg('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.2, class: `room ${node.id === 'editor' && r.id === selected ? 'sel' : ''}` }));
-    if (r.name) items.push(svg('text', { x: r.x + 0.3, y: r.y + 1, class: 'name' }, r.name.slice(0, Math.max(3, r.w * 2))));
-  }
+  const items = drawRooms(rooms.filter((r) => r.floor === floor).map((r) => held(r, ['move', 'size'])), here);
   for (const s of stations.filter((s) => s.floor === floor).map((s) => held(s, ['station']))) {
     items.push(svg('circle', { cx: s.x + 0.5, cy: s.y + 0.5, r: k, class: `station ${markStation(s)}` }));
     items.push(svg('text', { x: s.x + 0.5, y: s.y + 0.5 + 0.5 * k, class: 'icon' }, ICONS[s.task]));
@@ -148,6 +175,7 @@ function drawPlan(node, floorsNode, markStation) {
   const sel = node.id === 'editor' && state.you.host && mode === 'rooms' && rooms.find((r) => r.id === selected && r.floor === floor);
   if (sel) {
     const r = held(sel, ['move', 'size']);
+    items.push(svg('rect', { x: r.x, y: r.y, width: r.w, height: r.h, class: 'sel' }));
     items.push(svg('circle', { cx: r.x + r.w, cy: r.y + r.h, r: k, class: 'handle' }), svg('text', { x: r.x + r.w, y: r.y + r.h + 0.45 * k, class: 'icon' }, '⤡'));
   }
   const x = node.id === 'editor' && removeSpot();
@@ -218,7 +246,6 @@ let down = null;
 $('editor').onpointerdown = (e) => {
   if (!state?.you.host) return;
   down = planPoint($('editor'), e);
-  if (placing) return;
   const found = hit(down);
   if (!found) return;
   drag = { ...found, at: down, now: found.orig };
@@ -240,12 +267,7 @@ $('editor').onpointerup = (e) => {
   const tap = Math.hypot(end.x - down.x, end.y - down.y) < 0.7 * zoomOf($('editor'));
   const held = drag;
   down = drag = null;
-  if (placing) {
-    if (!tap) return;
-    placing = false;
-    Walker.place(floor, end.x, end.y);
-    render();
-  } else if (held?.kind === 'remove') {
+  if (held?.kind === 'remove') {
     if (tap) removeSelected();
   } else if (held) {
     if (held.kind === 'station') changePlan(state.rooms, swap(state.stations, held.now));
@@ -294,225 +316,162 @@ $('stationDelete').onclick = removeSelected;
 $('modeRooms').onclick = () => { mode = 'rooms'; picked = null; render(); };
 $('modeTasks').onclick = () => { mode = 'tasks'; selected = null; render(); };
 
-// ---------- own location ----------
-let placing = false; // the next tap on the map says where you are
-let lastPos = 0;
-let wake = null;
+// ---------- the player's map: pan and zoom ----------
+let view = null; // null shows the whole house; otherwise the part the player chose
+const planPoint = (node, e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(node.getScreenCTM().inverse());
+function applyView() {
+  const box = $('map').getBoundingClientRect();
+  if (!view || !box.width) return;
+  const h = (view.w * box.height) / box.width;
+  setView($('map'), view.x - view.w / 2, view.y - h / 2, view.w, h);
+}
+function grabView() {
+  if (view) return;
+  const node = $('map'), box = node.getBoundingClientRect(), v = node.viewBox.baseVal;
+  const unit = Math.max(v.width / box.width, v.height / box.height);
+  view = { x: v.x + v.width / 2, y: v.y + v.height / 2, w: box.width * unit };
+}
+function zoomMap(factor) {
+  grabView();
+  view.w = clamp(view.w * factor, 6, 160);
+  renderMap();
+}
+const fingers = new Map();
+$('map').onpointerdown = (e) => { $('map').setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
+$('map').onpointermove = (e) => {
+  const old = fingers.get(e.pointerId);
+  if (!old) return;
+  grabView();
+  const unit = view.w / $('map').getBoundingClientRect().width;
+  const other = [...fingers].find(([id]) => id !== e.pointerId)?.[1];
+  if (other) {
+    const before = Math.hypot(old.x - other.x, old.y - other.y), after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+    if (after > 10) view.w = clamp(view.w * (before / after), 6, 160);
+  }
+  const share = other ? 0.5 : 1;
+  view.x -= (e.clientX - old.x) * unit * share;
+  view.y -= (e.clientY - old.y) * unit * share;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  renderMap();
+};
+$('map').onpointerup = $('map').onpointercancel = (e) => fingers.delete(e.pointerId);
+$('zoomIn').onclick = () => zoomMap(0.7);
+$('zoomOut').onclick = () => zoomMap(1.4);
+$('zoomAll').onclick = () => { view = null; renderMap(); };
 
-function sendPos(force) {
-  const me = Walker.position;
-  if (!me || (!force && Date.now() - lastPos < 1000)) return;
-  lastPos = Date.now();
-  send({ type: 'pos', floor: me.floor, x: me.x, y: me.y });
-}
-// Whoever opens a station is standing there, so the dot jumps to it.
-let snapped = null;
-function snapToStation() {
-  const { you } = state;
-  const id = you.viewing?.station ?? (you.active === null ? null : you.tasks[you.active].station);
-  if (id === snapped) return;
-  snapped = id;
-  const s = id !== null && stationById(id);
-  if (s) { Walker.place(s.floor, s.x + 0.5, s.y + 0.5); floor = s.floor; sendPos(true); }
-}
-let drawQueued = false;
-Walker.init({
-  cell: () => (state?.settings.scale ?? 50) / 100,
-  changed: () => {
-    sendPos(false);
-    if (drawQueued) return;
-    drawQueued = true; // the compass fires dozens of times a second
-    setTimeout(() => { drawQueued = false; if (state?.phase === 'play') { renderMap(); renderTasks(); } else if (state?.phase === 'lobby') render(); }, 120);
-  },
-});
-// The sensors stop when the screen goes dark.
-async function keepAwake() {
-  try { wake = await navigator.wakeLock?.request('screen'); } catch { /* low battery or unsupported */ }
-}
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wake) keepAwake(); });
-
+// Only the own last check-in is marked.
 function renderMap() {
   const { sabotage, locked, you } = state;
   const open = new Set(you.tasks.filter((x) => !x.done).map((x) => x.station));
-  drawPlan($('map'), $('playFloors'), (s) => (sabotage?.station === s.id ? 'alarm-room' : locked.includes(s.id) ? 'locked' : open.has(s.id) ? 'task' : isTool(s) ? 'tool' : isMeet(s) ? 'meet' : ''));
-  drawMe($('map'));
-  $('locate').textContent = t('fix_position');
-  const aimed = Walker.direction !== null;
-  $('locateHint').hidden = !placing && aimed;
-  $('locateHint').textContent = t(placing ? 'tap_where' : 'start_hint');
-  $('calibrate').hidden = aimed;
+  const here = you.room === WAY ? you.lastRoom : you.room;
+  drawPlan($('map'), $('playFloors'), (s) => (sabotage?.station === s.id ? 'alarm-room' : locked.includes(s.id) ? 'locked' : open.has(s.id) ? 'task' : isTool(s) ? 'tool' : isMeet(s) ? 'meet' : ''), here);
+  const parts = state.rooms.filter((r) => r.floor === floor && zoneKey(r.name) === here);
+  if (!parts.length) return;
+  const r = parts.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
+  const k = zoomOf($('map'));
+  const x = r.x + r.w / 2, y = r.y + r.h / 2;
+  $('map').append(svg('circle', { cx: x, cy: y, r: 0.9 * k, class: 'me' }), svg('text', { x, y: y + 0.45 * k, class: 'icon' }, you.room === WAY ? '🏃' : '🧍'));
 }
-// Every round and every meeting ends at the meeting point, so the dot restarts there.
-function goToMeet() {
-  const meet = state.stations.find(isMeet);
-  if (!meet) return;
-  Walker.place(meet.floor, meet.x + 0.5, meet.y + 0.5);
-  floor = meet.floor;
-  sendPos(true);
-}
-const planPoint = (node, e) => {
-  const box = node.getBoundingClientRect();
-  const view = node.viewBox.baseVal;
-  return { x: view.x + ((e.clientX - box.left) / box.width) * view.width, y: view.y + ((e.clientY - box.top) / box.height) * view.height };
-};
-$('locate').onclick = async () => {
-  placing = true;
-  keepAwake();
-  renderMap();
-  try { if (!(await Walker.listen())) toast(t('no_sensors')); } catch { toast(t('no_sensors')); }
-};
-$('map').onclick = (e) => {
-  if (!placing) return;
-  const { x, y } = planPoint($('map'), e);
-  placing = false;
-  Walker.place(floor, x, y);
-  sendPos(true);
-  renderMap();
-};
-$('calibrate').onclick = async () => {
-  keepAwake();
-  try {
-    if (await Walker.listen()) await new Promise((r) => setTimeout(r, 800)); // first compass reading
-  } catch { /* refused */ }
-  if (!Walker.calibrate()) toast(t('no_sensors'));
-  renderMap();
-};
 
-// ---------- walking the house while planning ----------
-let corner = null; // first corner of the room that is being walked
+// ---------- check-in ----------
+let lastRoom = null;
+function renderCheckins() {
+  const { you, zones } = state;
+  const blocked = you.corpse || !!you.dark;
+  fill($('checkins'), [zones, you.room, blocked], () => zones.map((z) => el('button', {
+    textContent: `${you.room === z.key ? '📍 ' : ''}${zoneName(z.key)}`, className: you.room === z.key ? 'on' : '', disabled: blocked,
+    onclick: () => send({ type: 'checkin', room: z.key }),
+  })));
+  $('onWay').textContent = `🏃 ${t('on_way')}`;
+  $('onWay').className = you.room === WAY ? 'way on' : 'way';
+  $('onWay').disabled = blocked;
+  if (you.room === lastRoom) return;
+  lastRoom = you.room;
+  // The map follows to the floor of the new room.
+  const room = state.rooms.find((r) => zoneKey(r.name) === you.room);
+  if (room) floor = room.floor;
+}
+$('onWay').onclick = () => send({ type: 'checkin', room: WAY });
 
-function drawMe(node) {
-  const me = Walker.position;
-  if (!me || me.floor !== floor) return;
-  const dir = Walker.direction;
-  if (dir !== null) node.append(svg('path', { d: 'M0,-1.7 L.7,-.6 L-.7,-.6 Z', class: 'arrow', transform: `translate(${me.x} ${me.y}) rotate(${dir})` }));
-  node.append(svg('circle', { cx: me.x, cy: me.y, r: 0.6, class: 'me' }));
-}
-function renderWalk() {
-  const me = Walker.position;
-  const host = state.you.host;
-  $('walkStart').hidden = !host || !!me;
-  $('walkTools').hidden = !host || !me;
-  $('walkHint').hidden = !host;
-  $('walkHint').textContent = t(!me ? 'walk_intro' : placing ? 'tap_where' : mode === 'tasks' ? 'walk_tasks' : corner ? 'walk_second' : 'walk_first');
-  $('cornerBtn').hidden = mode !== 'rooms';
-  $('cornerBtn').textContent = t(corner ? 'corner_second' : 'corner_first');
-  $('placeHere').hidden = mode !== 'tasks';
-  $('placeHere').textContent = `${ICONS[brush]} ${t('place_here')}`;
-  if (corner && corner.floor === floor) $('editor').append(svg('circle', { cx: corner.x, cy: corner.y, r: 0.5, class: 'handle' }));
-  drawMe($('editor'));
-}
-$('walkStart').onclick = async () => {
-  keepAwake();
-  try { if (await Walker.listen()) await new Promise((r) => setTimeout(r, 800)); } catch { /* refused */ }
-  const meet = state.stations.find(isMeet);
-  if (meet) Walker.place(meet.floor, meet.x + 0.5, meet.y + 0.5);
-  else Walker.place(floor, 10, 14);
-  if (meet) floor = meet.floor;
-  if (!Walker.calibrate()) toast(t('no_sensors'));
-  render();
-};
-$('walkFix').onclick = () => { placing = true; render(); };
-$('walkStop').onclick = () => { Walker.reset(); corner = null; placing = false; render(); };
-$('cornerBtn').onclick = () => {
-  const me = Walker.position;
-  const here = { floor, x: Math.round(me.x), y: Math.round(me.y) };
-  if (!corner || corner.floor !== floor) corner = here;
-  else {
-    const w = clamp(Math.abs(here.x - corner.x), 2, 80), h = clamp(Math.abs(here.y - corner.y), 2, 88);
-    const x = clamp(Math.min(here.x, corner.x), AREA.x0, AREA.x1 - w), y = clamp(Math.min(here.y, corner.y), AREA.y0, AREA.y1 - h);
-    corner = null;
-    selected = nextId(state.rooms);
-    changePlan([...state.rooms, { id: selected, floor, x, y, w, h, name: `${t('room')} ${selected}` }], state.stations);
-  }
-  render();
-};
-$('placeHere').onclick = () => {
-  const me = Walker.position;
-  picked = nextId(state.stations);
-  changePlan(state.rooms, [...state.stations, { id: picked, floor, x: clamp(Math.floor(me.x), AREA.x0, AREA.x1 - 1), y: clamp(Math.floor(me.y), AREA.y0, AREA.y1 - 1), task: brush, text: '' }]);
-};
-
-// ---------- opening by being close ----------
-const REACH_M = 1;
-function isNear(s) {
-  const me = Walker.position;
-  if (!me || me.floor !== s.floor) return false;
-  return Math.hypot(s.x + 0.5 - me.x, s.y + 0.5 - me.y) * ((state.settings.scale ?? 50) / 100) <= REACH_M;
-}
-function useStation(id) {
-  sendPos(true);
-  send({ type: 'use', station: id });
-}
+// ---------- tasks ----------
 const withNotes = () => !!state.settings.notes;
-const openButton = (s, label) => el('button', {
-  className: isNear(s) ? 'go primary' : 'go', textContent: label ?? t(isNear(s) ? 'open' : 'open_anyway'), onclick: () => useStation(s.id),
-});
-// The list is rebuilt only when something on it changes, also while walking.
+const openButton = (s, label) => el('button', { className: 'go primary', textContent: label ?? t('open'), onclick: () => send({ type: 'use', station: s.id }) });
+
+// Own tasks and the devices, sorted by category.
 function renderTasks() {
-  const { you, locked, sabotage, stations } = state;
-  const near = stations.filter(isNear).map((s) => s.id);
-  fill($('tasks'), [you.tasks, locked, stations, state.rooms, near, withNotes()], () => you.tasks.map((x) => {
-    const s = stationById(x.station);
-    return el('li', { className: x.done ? 'done' : near.includes(s.id) ? 'near' : '' }, el('span', { className: 'task-icon' }, x.done ? '✅' : locked.includes(x.station) ? '🔒' : ICONS[x.kind]),
-      el('span', { className: 'grow' }, el('b', {}, roomOf(s)), el('small', {}, `${t(`task_${x.kind}`)} · ${t('floor')} ${s.floor}`)),
-      ...(x.done || locked.includes(x.station) || withNotes() ? [] : [openButton(s)]));
+  const { you, locked, stations } = state;
+  const entries = [
+    ...you.tasks.map((x, index) => ({ kind: x.kind, s: stationById(x.station), task: x, index })),
+    ...(you.alive ? stations.filter(isTool).map((s) => ({ kind: s.task, s })) : []),
+  ].filter((e) => e.s);
+  fill($('tasks'), [you.tasks, locked, stations, state.rooms, you.room, you.timer?.index, you.alive, withNotes()], () => Object.keys(CATEGORIES).flatMap((c) => {
+    const group = entries.filter((e) => categoryOf(e.kind) === c);
+    if (!group.length) return [];
+    return [el('li', { className: 'category' }, t(`cat_${c}`)), ...group.map(({ kind, s, task, index }) => {
+      const done = task?.done;
+      const shut = locked.includes(s.id);
+      const here = you.room === s.zone;
+      const running = you.timer && you.timer.index === index;
+      return el('li', { className: done ? 'done' : here ? 'near' : '' },
+        el('span', { className: 'task-icon' }, done ? '✅' : shut ? '🔒' : ICONS[kind]),
+        el('span', { className: 'grow' }, el('b', {}, roomOf(s)), el('small', {}, `${t(`task_${kind}`)}${floorsOf().length > 1 ? ` · ${t('floor')} ${s.floor}` : ''}${running ? ` · ${t('running')}` : ''}`)),
+        ...(done || shut || withNotes() || running ? [] : [here ? openButton(s) : el('small', { className: 'far' }, t('check_in_first'))]));
+    })];
   }));
-  fill($('devices'), [stations, state.rooms, locked, near, you.alive], () => stations.filter(isTool).map((s) =>
-    el('li', { className: near.includes(s.id) ? 'near' : '' }, el('span', { className: 'task-icon' }, locked.includes(s.id) ? '🔒' : ICONS[s.task]),
-      el('span', { className: 'grow' }, el('b', {}, roomOf(s)), el('small', {}, `${t(`task_${s.task}`)} · ${t('floor')} ${s.floor}`)),
-      ...(you.alive && !locked.includes(s.id) && !withNotes() ? [openButton(s)] : []))));
-  const broken = you.alive && sabotage && !withNotes() && stationById(sabotage.station);
-  fill($('fix'), [broken?.id, near], () => (broken ? [openButton(broken, t(isNear(broken) ? 'repair' : 'repair_anyway'))] : []));
-  renderAction(broken);
+  renderAction();
 }
 
-// Standing at a spot puts its button at the bottom of the screen, wherever you have scrolled.
-function renderAction(broken) {
-  const { you, locked, stations } = state;
-  const here = withNotes() ? [] : stations.filter((s) => !isMeet(s) && isNear(s));
-  const mine = (s) => you.tasks.find((x) => x.station === s.id && !x.done);
-  const spot = here.find((s) => s.id === broken?.id) ?? here.find((s) => mine(s) && !locked.includes(s.id))
-    ?? here.find((s) => isTool(s) && you.alive && !locked.includes(s.id));
-  const note = spot || !here.length ? null : here.some((s) => locked.includes(s.id)) ? 'locked_here' : 'no_task_here';
-  fill($('action'), [spot?.id, note, broken?.id, mine(spot ?? {})?.kind], () => {
-    if (note) return [el('p', { textContent: t(note) })];
+// What can be done in this room right now sits at the bottom of the screen.
+function renderAction() {
+  const { you, locked, stations, sabotage } = state;
+  const here = withNotes() || you.corpse ? [] : stations.filter((s) => s.zone === you.room && !isMeet(s) && !locked.includes(s.id));
+  const mine = (s) => you.tasks.find((x, i) => x.station === s.id && !x.done && you.timer?.index !== i);
+  const broken = you.alive && here.find((s) => s.id === sabotage?.station);
+  const spot = broken || here.find(mine);
+  fill($('action'), [spot?.id, !!broken, spot && mine(spot)?.kind, you.room], () => {
     if (!spot) return [];
-    const kind = mine(spot)?.kind ?? spot.task;
-    const label = spot.id === broken?.id ? t('repair') : `${ICONS[kind]} ${t(`task_${kind}`)}: ${t('open')}`;
-    return [openButton(spot, label)];
+    const kind = mine(spot)?.kind;
+    return [openButton(spot, broken ? t('repair') : `${ICONS[kind]} ${t(`task_${kind}`)}: ${t('open')}`)];
   });
 }
+
+// ---------- the timed run ----------
+function renderSprint() {
+  const timer = state.phase === 'play' ? state.you.timer : null;
+  $('sprint').hidden = !timer;
+  if (!timer) return;
+  $('sprintText').textContent = t('run_to', { room: zoneName(timer.dest), s: secs(timer.left) });
+  $('sprintBar').style.width = `${(timer.left / timer.total) * 100}%`;
+  $('arrive').hidden = state.you.room !== timer.dest;
+}
+$('arrive').onclick = () => send({ type: 'arrive' });
 
 // ---------- devices ----------
-let toolFloor = 0;
 function renderTool() {
-  const tool = state.you.viewing;
-  $('tool').hidden = !tool;
-  if (!tool) { $('toolBody').dataset.key = ''; return; }
-  $('toolTitle').textContent = `${ICONS[tool.kind]} ${t(`task_${tool.kind}`)}`;
-  $('toolLeft').textContent = secs(tool.left);
-  if (tool.kind === 'vitals') {
+  const { you } = state;
+  const tool = you.viewing;
+  const feed = you.cam;
+  $('tool').hidden = !tool && !feed;
+  if (!tool && !feed) { $('toolBody').dataset.key = ''; return; }
+  const kind = tool?.kind ?? 'cams';
+  $('toolTitle').textContent = `${ICONS[kind]} ${t(`task_${kind}`)}`;
+  $('toolLeft').textContent = tool ? secs(tool.left) : '';
+  if (feed) {
+    fill($('toolBody'), [feed.zone, feed.people, state.zones, photos.size], () => [
+      el('div', { className: 'chips center' }, ...state.zones.map((z) => el('button', {
+        textContent: zoneName(z.key), className: z.key === feed.zone ? 'on' : '', onclick: () => send({ type: 'look', room: z.key }),
+      }))),
+      el('div', { className: 'screen' }, ...(!feed.zone ? [el('p', {}, t('pick_cam'))]
+        : !feed.people.length ? [el('p', {}, t('cam_empty'))]
+        : feed.people.map((p) => el('div', { className: `vital ${p.body ? 'flat' : ''}` }, face(p.id), el('b', {}, p.name), el('span', {}, p.body ? '☠️' : ''))))),
+    ]);
+  } else if (tool.kind === 'vitals') {
     fill($('toolBody'), tool.people, () => tool.people.map((p) => el('div', { className: `vital ${p.alive ? '' : 'flat'}` },
       face(p.id), el('b', {}, p.name), el('span', { className: 'pulse' }, el('i')), el('span', {}, p.alive ? '❤️' : '💀'))));
-    return;
+  } else {
+    fill($('toolBody'), tool.counts, () => tool.counts.map((c) => el('div', { className: 'vital' },
+      el('b', { className: 'grow' }, zoneName(c.key)), el('span', {}, '🟠'.repeat(c.n) || '—'))));
   }
-  fill($('toolBody'), [tool.dots, tool.unknown, toolFloor], () => {
-    const plan = svg('svg', { viewBox: '0 0 20 28', class: 'plan' });
-    for (const r of state.rooms.filter((r) => r.floor === toolFloor)) {
-      plan.append(svg('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.2, class: 'room' }),
-        svg('text', { x: r.x + 0.3, y: r.y + 1, class: 'name' }, r.name));
-    }
-    for (const d of tool.dots.filter((d) => d.floor === toolFloor)) plan.append(svg('circle', { cx: d.x, cy: d.y, r: 0.7, class: d.you ? 'me' : 'dot' }));
-    fit(plan, state.rooms, [], tool.dots);
-    const floors = [...new Set([0, ...state.rooms.map((r) => r.floor), ...tool.dots.map((d) => d.floor)])].sort();
-    return [
-      ...(floors.length > 1 ? [el('div', { className: 'floors' }, ...floors.map((f) => el('button', {
-        textContent: `${t('floor')} ${f}`, className: f === toolFloor ? 'on' : '', onclick: () => { toolFloor = f; renderTool(); },
-      })))] : []),
-      plan, el('p', { className: 'hint' }, tool.unknown ? t('radar_unknown', { n: tool.unknown }) : ''),
-    ];
-  });
 }
 $('toolClose').onclick = () => send({ type: 'cancel' });
 
@@ -539,47 +498,66 @@ $('secret').onpointerdown = armDrawer;
 $('secretClose').onclick = closeDrawer;
 
 // ---------- screens ----------
+let wake = null;
+// Phones must not fall asleep in the middle of a round.
+async function keepAwake(on) {
+  if (!on) { wake?.release().catch(() => {}); wake = null; return; }
+  if (wake && !wake.released) return;
+  try { wake = await navigator.wakeLock?.request('screen'); } catch { /* low battery or unsupported */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(state && state.phase !== 'lobby'); });
+document.addEventListener('pointerdown', () => keepAwake(state && state.phase !== 'lobby'));
+
 function applyLanguage() {
   document.documentElement.lang = lang;
-  $('lang').textContent = lang === 'de' ? 'EN' : 'DE';
+  $('lang').textContent = LANGS[(LANGS.indexOf(lang) + 1) % LANGS.length].toUpperCase();
   for (const n of document.querySelectorAll('[data-t]')) n.textContent = t(n.dataset.t);
   for (const n of document.querySelectorAll('[data-ph]')) n.placeholder = t(n.dataset.ph);
-  fill($('stationTask'), 'tasks', () => Object.keys(ICONS)
-    .map((k) => el('option', { value: k, textContent: `${ICONS[k]} ${t(`task_${k}`)}` })));
+  fill($('stationTask'), 'tasks', () => Object.entries(CATEGORIES).map(([c, kinds]) => el('optgroup', { label: t(`cat_${c}`) },
+    ...kinds.map((k) => el('option', { value: k, textContent: `${ICONS[k]} ${t(`task_${k}`)}` })))));
 }
 
+const OVERLAYS = ['secret', 'tool', 'effect', 'meeting', 'deaths', 'dark', 'corpse', 'pause', 'witness', 'hostMenu', 'testPanel', 'banner', 'sprint', 'watched'];
 function render() {
   const phase = state?.phase;
   $('home').hidden = !!state;
   $('lobby').hidden = phase !== 'lobby';
   $('play').hidden = !state || phase === 'lobby';
-  $('meeting').hidden = phase !== 'meeting';
-  if (phase !== 'play') { $('effect').hidden = true; $('tool').hidden = true; jokerLock = false; closeDrawer(); }
-  if (!state || phase === 'end') { Walker.reset(); placing = false; corner = null; }
-  if (!state || phase !== 'play') closeTask();
-  if (!state) { $('banner').hidden = true; return; }
-  if (phase === 'lobby') { renderLobby(); wasAlive = true; bannerKey = ''; $('banner').hidden = true; return; }
+  keepAwake(!!state && phase !== 'lobby');
+  $('badge').hidden = !state?.you.code || phase === 'lobby';
+  $('hostBar').hidden = !state?.you.host || phase === 'lobby';
+  $('testBtn').hidden = !state?.test;
+  if (phase !== 'play') { jokerLock = false; reporting = false; closeDrawer(); closeTask(); }
+  if (!state || phase === 'lobby') {
+    for (const id of OVERLAYS) $(id).hidden = true;
+    bannerKey = ''; view = null; lastRoom = null; deathsSeen = witnessSeen = 0;
+    if (state) renderLobby();
+    return;
+  }
   renderPlay();
-  if (phase === 'meeting') renderMeeting();
+  renderMeeting();
   renderBanner();
+  renderStates();
+  renderHost();
+  renderTest();
 }
 
 function renderLobby() {
   const { you, players, settings } = state;
-  fill($('players'), [players, photos.size], () => players.map((p) =>
-    el('li', { className: p.connected ? '' : 'off' }, face(p.id), `${p.host ? '👑 ' : p.bot ? '🤖 ' : ''}${p.name}`)));
+  fill($('players'), [players, photos.size, you.host], () => players.map((p) =>
+    el('li', { className: p.connected ? '' : 'off' }, face(p.id), el('span', { className: 'grow' }, `${p.host ? '👑 ' : p.bot ? '🤖 ' : ''}${p.name}`),
+      ...(you.host && p.id !== you.id ? [el('button', { className: 'kick', textContent: '✕', onclick: () => kick(p) })] : []))));
   $('editTools').hidden = !you.host;
   $('editHint').textContent = t(!you.host ? 'view_hint' : mode === 'rooms' ? 'edit_hint' : 'place_hint');
   $('editor').classList.toggle('editable', you.host);
   $('modeRooms').className = mode === 'rooms' ? 'on' : '';
   $('modeTasks').className = mode === 'tasks' ? 'on' : '';
   drawPlan($('editor'), $('lobbyFloors'), (s) => (s.id === picked ? 'sel' : isMeet(s) ? 'meet' : ''));
-  renderWalk();
   $('addRoom').hidden = !you.host || mode !== 'rooms';
   $('palette').hidden = !you.host || mode !== 'tasks';
-  fill($('palette'), [brush, mode, you.host], () => Object.keys(ICONS).map((k) => el('button', {
+  fill($('palette'), [brush, mode, you.host], () => Object.entries(CATEGORIES).flatMap(([c, kinds]) => [el('b', { className: 'category' }, t(`cat_${c}`)), ...kinds.map((k) => el('button', {
     className: k === brush ? 'on' : '', onclick: () => { brush = k; render(); },
-  }, el('span', { className: 'task-icon' }, ICONS[k]), el('span', {}, el('b', {}, t(`task_${k}`)), el('small', {}, describe(k))))));
+  }, el('span', { className: 'task-icon' }, ICONS[k]), el('span', {}, el('b', {}, t(`task_${k}`)), el('small', {}, describe(k)))))]));
   fill($('nameChips'), 'chips', () => t('room_names').split(',').map((name) => el('button', { textContent: name, onclick: () => editRoom({ name }) })));
   const room = you.host && mode === 'rooms' && state.rooms.find((r) => r.id === selected);
   $('roomPanel').hidden = !room;
@@ -595,6 +573,7 @@ function renderLobby() {
   }
   $('hostOnly').hidden = !you.host;
   $('wait').hidden = you.host;
+  $('testStart').hidden = players.some((p) => !p.bot && p.id !== you.id);
   // Built once per language; values are only written while not being edited.
   fill($('settings'), 'settings', () => Object.keys(settings).filter((k) => k !== 'notes').map((k) => el('label', {}, t(`set_${k}`), el('input', {
     type: 'number', id: `set_${k}`, inputMode: 'numeric',
@@ -612,49 +591,49 @@ function renderLobby() {
 }
 
 function renderPlay() {
-  const { you, players, sabotage, locked } = state;
+  const { you, sabotage } = state;
   const mole = you.role === 'mole';
-  $('secretRole').textContent = t(`role_${you.role}`);
-  $('secretText').textContent = t(you.alive ? `text_${you.role}` : 'ghost');
-  $('roleText').textContent = t(you.alive ? 'play_hint' : 'ghost');
+  $('badge').textContent = `${t('your_code')} ${you.code}`;
+  $('secretRole').textContent = `${t(`role_${you.role}`)}${you.special ? ` · ${t(`role_${you.special}`)}` : ''}`;
+  $('secretText').textContent = t(!you.alive ? 'ghost' : you.special ? `text_${you.special}` : `text_${you.role}`);
+  $('roleText').textContent = t(!you.alive ? 'ghost' : withNotes() ? 'play_hint_notes' : 'play_hint');
   $('progress').value = state.progress;
   $('percent').textContent = `${Math.round(state.progress * 100)} %`;
   $('alarm').hidden = !sabotage;
-  if (sabotage) $('alarm').textContent = t('alarm', { room: roomOf(stationById(sabotage.station)), s: secs(sabotage.left) });
-  renderMap();
+  if (sabotage) $('alarm').textContent = t('alarm', { room: zoneName(sabotage.zone), s: secs(sabotage.left) });
+  renderCheckins();
   renderTasks();
+  renderMap();
+  renderSprint();
   renderTool();
   $('codebar').hidden = !withNotes();
-  if (you.alive) $('roleText').textContent = t(withNotes() ? 'play_hint_notes' : 'play_hint');
+
+  $('medicBox').hidden = !you.shieldReady || !you.alive;
   $('moleBox').hidden = !mole || !you.alive;
-  const targets = players.filter((p) => p.alive && p.id !== you.id && p.role !== 'mole');
-  fill($('targets'), [targets.map((p) => p.id), secs(you.strikeIn)], () => targets.map((p) => el('button', {
-    textContent: you.strikeIn ? `${p.name} (${secs(you.strikeIn)})` : p.name, disabled: you.strikeIn > 0,
-    onclick: () => { if (confirm(`${p.name}?`)) send({ type: 'strike', id: p.id }); },
-  })));
-  $('sabotage').textContent = you.sabotageIn ? t('sabotage_wait', { s: secs(you.sabotageIn) }) : t('sabotage');
+  $('strike').textContent = you.strikeIn ? `☠️ ${secs(you.strikeIn)} s` : `☠️ ${t('strike')}`;
+  $('strike').disabled = you.strikeIn > 0;
+  $('blackout').textContent = you.blackoutIn ? t('blackout_wait', { s: secs(you.blackoutIn) }) : `💡 ${t('blackout')}`;
+  $('blackout').disabled = you.blackoutIn > 0;
+  $('sabotage').textContent = you.sabotageIn ? t('sabotage_wait', { s: secs(you.sabotageIn) }) : `🚨 ${t('sabotage')}`;
   $('sabotage').disabled = you.sabotageIn > 0 || !!sabotage;
-  fill($('jokers'), [you.jokers, secs(you.jokerIn), jokerLock, state.stations, state.rooms], () => [
+  fill($('jokers'), [you.jokers, secs(you.jokerIn), jokerLock, you.lockable, state.rooms], () => [
     ...you.jokers.map((j) => el('button', {
       disabled: you.jokerIn > 0,
       onclick: () => {
         if (j === 'lock') { jokerLock = !jokerLock; render(); } else send({ type: 'joker', name: j });
       },
     }, el('b', {}, `${t(`joker_${j}`)}${you.jokerIn ? ` (${secs(you.jokerIn)})` : ''}`), el('small', {}, t(`joker_${j}_info`)))),
-    ...(jokerLock && you.jokers.includes('lock') && !you.jokerIn ? state.stations.filter((s) => !isMeet(s)).map((s) => el('button', {
-      className: 'pick', textContent: `🔒 ${ICONS[s.task]} ${roomOf(s)}`,
+    ...(jokerLock && you.jokers.includes('lock') && !you.jokerIn ? you.lockable.map((s) => el('button', {
+      className: 'pick', textContent: `🔒 ${ICONS[s.task]} ${zoneName(s.zone)}`,
       onclick: () => { jokerLock = false; send({ type: 'joker', name: 'lock', station: s.id }); },
     })) : []),
   ]);
   renderEffect();
   $('report').hidden = !you.alive;
   $('report').disabled = state.silent > 0;
-  const others = reporting && you.alive ? players.filter((p) => p.id !== you.id && !p.out) : [];
-  fill($('bodies'), others.map((p) => p.id), () => others.length ? [el('b', {}, t('who')), ...others.map((p) => el('button', {
-    textContent: p.name, onclick: () => { reporting = false; send({ type: 'report', id: p.id }); },
-  }))] : []);
+  $('reportBox').hidden = !reporting || !you.alive;
   $('meetingBtn').hidden = !you.alive || !you.meetings;
-  $('meetingBtn').disabled = !!sabotage || state.silent > 0;
+  $('meetingBtn').disabled = !!sabotage || state.silent > 0 || !!you.dark;
   $('silent').hidden = !state.silent || !you.alive;
   $('silent').textContent = t('silent', { s: secs(state.silent) });
   if (you.active !== null && you.active !== taskKey) openTask(you.active);
@@ -677,13 +656,65 @@ function renderEffect() {
   }
 }
 
+// Watched, blackout, body, pause and what the cameras caught.
+let witnessSeen = 0;
+function renderStates() {
+  const { you, paused, phase } = state;
+  const playing = phase === 'play';
+  $('watched').hidden = !playing || !you.watched;
+  $('dark').hidden = !playing || !you.dark || !you.alive;
+  if (you.dark) $('darkLeft').textContent = secs(you.dark);
+  $('corpse').hidden = !playing || !you.corpse;
+  const saw = you.witness;
+  $('witness').hidden = !saw || saw.until === witnessSeen;
+  if (saw) {
+    $('witnessText').textContent = t('witness', saw);
+    $('witnessRoom').textContent = saw.room;
+  }
+  $('pause').hidden = !paused;
+  if (!paused) return;
+  const counting = paused.left !== null;
+  const where = you.status ?? you.room;
+  $('pauseTitle').textContent = t(counting ? 'resume_title' : 'paused');
+  $('pauseCount').textContent = counting ? secs(paused.left) : '⏸';
+  $('pauseText').textContent = !counting ? t('paused_hint') : where ? t('go_back', { room: zoneName(where) }) : t('go_back_any');
+}
+$('witnessBtn').onclick = () => { witnessSeen = state.you.witness?.until ?? 0; $('witness').hidden = true; };
+
+// ---------- meeting ----------
+let deathsSeen = 0, deathsTimer = null;
+function closeDeaths() { clearTimeout(deathsTimer); $('deaths').hidden = true; }
+$('deathsBtn').onclick = closeDeaths;
 function renderMeeting() {
-  const { you, players, meeting } = state;
-  reporting = false;
+  const { you, players, meeting, phase } = state;
+  $('meeting').hidden = phase !== 'meeting';
+  if (phase !== 'meeting') { closeDeaths(); deathsSeen = 0; return; }
+  // First a screen showing who died, then the vote.
+  if (!deathsSeen) {
+    deathsSeen = 1;
+    if (meeting.dead.length) {
+      $('deaths').hidden = false;
+      deathsTimer = setTimeout(closeDeaths, 9000);
+    }
+  }
+  $('deathsTitle').textContent = `☠️ ${t('died')}`;
+  fill($('deathsList'), [meeting.dead, photos.size], () => meeting.dead.map((d) => el('figure', {}, face(d.id, 'face huge'), el('figcaption', {}, d.name))));
   $('meetingTitle').textContent = t('meeting');
-  $('meetingInfo').textContent = `${t(meeting.body ? 'found' : 'called', meeting)} ${t('gather', { s: secs(meeting.left) })}`;
+  const why = meeting.bait !== null ? t('bait_alarm', { room: meeting.bait, body: meeting.body }) : t(meeting.body ? 'found' : 'called', meeting);
+  const status = meeting.status && (meeting.status.room === WAY
+    ? `🏃 ${t('on_way')}${meeting.status.last ? ` (${t('before', { room: zoneName(meeting.status.last) })})` : ''}`
+    : meeting.status.room ? zoneName(meeting.status.room) : t('nowhere'));
+  const clue = you.clue && meeting.body === you.clue.victim && you.clue;
+  fill($('meetingInfo'), [why, secs(meeting.left), status, clue, meeting.dead, photos.size], () => [
+    el('span', {}, `${why} ${t('gather', { s: secs(meeting.left) })}`),
+    ...(meeting.dead.length ? [el('span', { className: 'deadrow' }, ...meeting.dead.map((d) => el('span', {}, face(d.id), ` ☠️ ${d.name}`)))] : []),
+    el('span', { className: 'card status' }, t('your_status'), el('b', {}, status ?? '—')),
+    ...(clue ? [el('span', { className: 'card clue' }, el('b', {}, `🔎 ${t('clue')}`),
+      el('span', {}, t('clue_time', clue)), el('span', {}, t('clue_room', { room: clue.room || t('outside') })),
+      ...(clue.sabotage ? [el('span', {}, t('clue_sabotage'))] : []))] : []),
+  ]);
   fill($('ballot'), [players, meeting.voted, meeting.mine, you.alive, photos.size], () => [
-    ...players.filter((p) => p.alive).map((p) => el('button', {
+    ...players.filter((p) => p.alive && !p.out).map((p) => el('button', {
       className: meeting.mine === p.id ? 'primary' : '', disabled: !you.alive,
       onclick: () => send({ type: 'vote', id: p.id }),
     }, face(p.id), ` ${p.name} ${meeting.voted.includes(p.id) ? '🗳️' : ''}`)),
@@ -712,24 +743,46 @@ function renderBanner() {
     const names = players.filter((p) => p.role === 'mole').map((p) => p.name).join(', ');
     banner(players.find((p) => p.role === 'mole')?.id, t(`win_${winner}`), t('moles_were', { names }),
       you.host ? t('again') : '', () => send({ type: 'lobby' }));
+    bannerKey = 'end';
   } else if (phase === 'result') {
-    wasAlive = you.alive;
     banner(result.id, result.id ? t(result.mole ? 'out_mole' : 'out_crew', result) : t('nobody'), '', '');
     bannerKey = 'result';
-  } else if (phase === 'meeting') {
+  } else if (phase === 'meeting' || bannerKey !== 'reveal') {
     bannerKey = '';
-    wasAlive = you.alive;
     $('banner').hidden = true;
-  } else {
-    if (wasAlive && !you.alive) {
-      wasAlive = false;
-      bannerKey = 'struck';
-      navigator.vibrate?.(600);
-      banner(you.id, t('struck'), t('struck_text'), t('close'), () => { bannerKey = ''; $('banner').hidden = true; });
-    }
-    if (bannerKey !== 'struck' && bannerKey !== 'reveal') $('banner').hidden = true;
   }
 }
+
+// ---------- host tools ----------
+const kick = (p) => { if (confirm(t('confirm_kick', p))) send({ type: 'kick', id: p.id }); };
+function renderHost() {
+  const { you, players, paused, phase } = state;
+  if (!you.host) { $('hostMenu').hidden = true; return; }
+  $('pauseBtn').hidden = phase !== 'play' && phase !== 'meeting';
+  $('pauseBtn').textContent = paused ? `▶️ ${t('resume')}` : `⏸ ${t('pause_btn')}`;
+  $('pauseBtn').disabled = !!paused && paused.left !== null;
+  fill($('kickList'), [players, photos.size], () => players.filter((p) => p.id !== you.id).map((p) => el('li', { className: p.connected ? '' : 'off' },
+    face(p.id), el('span', { className: 'grow' }, p.name), el('button', { className: 'go', textContent: t('kick'), onclick: () => kick(p) }))));
+}
+$('pauseBtn').onclick = () => send({ type: state.paused ? 'resume' : 'pause' });
+$('menuBtn').onclick = () => { $('hostMenu').hidden = false; };
+$('menuClose').onclick = () => { $('hostMenu').hidden = true; };
+$('endRound').onclick = () => { if (confirm(t('confirm_end'))) { $('hostMenu').hidden = true; send({ type: 'lobby' }); } };
+
+// ---------- test mode ----------
+const TEST_ACTIONS = ['role:crew', 'role:detective', 'role:medic', 'role:bait', 'role:mole', 'die', 'revive', 'body', 'meeting', 'blackout', 'sabotage', 'watch'];
+function renderTest() {
+  if (!state.test) { $('testPanel').hidden = true; return; }
+  fill($('testActions'), 'test', () => TEST_ACTIONS.map((a) => el('button', {
+    textContent: a.startsWith('role:') ? t(`role_${a.slice(5)}`) : t(`test_${a}`),
+    onclick: () => { $('testPanel').hidden = true; send({ type: 'test', action: a }); },
+  })));
+  fill($('testCodes'), state.test, () => state.test.map((b) => el('li', {}, el('span', { className: 'grow' }, `${b.name}${b.alive ? '' : ' ☠️'}`), el('b', {}, b.code))));
+}
+$('testStart').onclick = () => { if (confirm(t('confirm_test'))) send({ type: 'testStart' }); };
+$('testBtn').onclick = () => { $('testPanel').hidden = false; };
+$('testClose').onclick = () => { $('testPanel').hidden = true; };
+$('testEnd').onclick = () => { $('testPanel').hidden = true; send({ type: 'lobby' }); };
 
 // ---------- tasks ----------
 let taskKey = null;
@@ -750,12 +803,18 @@ function openTask(index) {
   const box = el('div');
   $('taskBody').append(box);
   let solved = false;
+  // A pause in the last second must not throw the solved task away.
+  const report = () => {
+    if (!box.isConnected) return;
+    if (state.paused) setTimeout(report, 1000);
+    else send({ type: 'done' });
+  };
   GAMES[task.kind](box, { room: station, finish: () => {
     if (solved) return;
     solved = true;
     box.classList.add('solved');
     // The server wants a task open for at least two seconds.
-    setTimeout(() => { if (box.isConnected) send({ type: 'done' }); }, 900);
+    setTimeout(report, 900);
   } });
 }
 
@@ -780,18 +839,26 @@ function beep(freq, ms = 110, delay = 0) {
 }
 const jingle = (notes) => notes.forEach((f, i) => beep(f, 180, i * 0.13));
 
-// Sounds and the role card, triggered by what changed since the last update.
+// Sounds, vibration and the role card, triggered by what changed since the last update.
 let before = null;
 function effects() {
-  if (state.phase === 'play' && (before?.phase !== 'play' && (before || !Walker.position))) goToMeet();
-  const now = { phase: state.phase, done: state.you.tasks.filter((x) => x.done).length, alarm: !!state.sabotage };
+  const { you } = state;
+  const now = {
+    phase: state.phase, done: you.tasks.filter((x) => x.done).length, alarm: !!state.sabotage, corpse: you.corpse, alive: you.alive,
+    paused: !!state.paused, counting: state.paused?.left != null, watched: you.watched, saw: you.witness?.until ?? 0,
+  };
   if (before) {
-    if (now.phase === 'play' && (before.phase === 'lobby' || before.phase === 'end')) reveal();
+    if (now.phase === 'play' && (before.phase === 'lobby' || before.phase === 'end') && !state.test) reveal();
     if (now.phase === 'meeting' && before.phase !== 'meeting') { jingle([520, 390, 520, 390]); navigator.vibrate?.([200, 100, 200]); }
     if (now.phase === 'end' && before.phase !== 'end') jingle([392, 523, 659, 784]);
     if (now.done > before.done) { jingle([660, 880, 1100]); toast(t('task_done')); }
+    if (now.corpse && !before.corpse) navigator.vibrate?.([600, 200, 600]);
+    if (now.phase === 'play' && before.phase === 'result' && !now.alive) toast(t('ghost'));
+    if ((now.paused && !before.paused) || (now.counting && !before.counting)) navigator.vibrate?.([400, 150, 400, 150, 400]);
+    if (now.watched && !before.watched) navigator.vibrate?.(200);
+    if (now.saw && now.saw !== before.saw) { jingle([300, 200]); navigator.vibrate?.([300, 100, 300]); }
   }
-  if (now.alarm && state.phase === 'play') { beep(440, 200); beep(330, 200, 0.25); }
+  if (now.alarm && state.phase === 'play' && !state.paused) { beep(440, 200); beep(330, 200, 0.25); }
   before = now;
 }
 function reveal() {
@@ -803,8 +870,8 @@ function reveal() {
 holdButton($('bannerHold'), () => {
   const { you, players } = state;
   const others = players.filter((p) => p.role === 'mole' && p.id !== you.id).map((p) => p.name).join(', ');
-  $('bannerTitle').textContent = t(`role_${you.role}`);
-  $('bannerText').textContent = `${t(`text_${you.role}`)}${others ? ` (+ ${others})` : ''}`;
+  $('bannerTitle').textContent = t(`role_${you.special ?? you.role}`);
+  $('bannerText').textContent = `${t(`text_${you.special ?? you.role}`)}${others ? ` (+ ${others})` : ''}`;
 }, () => {
   if (bannerKey !== 'reveal') return;
   $('bannerTitle').textContent = '🤫';
@@ -834,7 +901,7 @@ $('join').onclick = () => {
   store.setItem('mw_name', name);
   send({ type: 'join', name, photo });
 };
-$('lang').onclick = () => { lang = lang === 'de' ? 'en' : 'de'; store.setItem('mw_lang', lang); applyLanguage(); render(); };
+$('lang').onclick = () => { lang = LANGS[(LANGS.indexOf(lang) + 1) % LANGS.length]; store.setItem('mw_lang', lang); applyLanguage(); render(); };
 $('start').onclick = () => send({ type: 'start' });
 $('addBot').onclick = () => send({ type: 'addBot' });
 $('removeBots').onclick = () => send({ type: 'removeBots' });
@@ -844,6 +911,18 @@ $('print').onclick = () => print();
 $('enter').onclick = () => { send({ type: 'enter', code: $('code').value.trim() }); $('code').value = ''; $('code').blur(); };
 $('taskCancel').onclick = () => send({ type: 'cancel' });
 $('sabotage').onclick = () => send({ type: 'sabotage' });
+$('blackout').onclick = () => send({ type: 'blackout' });
+// A two-digit code typed into a field, sent with the button next to it.
+for (const [button, field, type] of [['strike', 'strikeCode', 'strike'], ['shield', 'shieldCode', 'shield'], ['bodySend', 'bodyCode', 'report'], ['darkSend', 'darkCode', 'report']]) {
+  $(button).onclick = () => {
+    const code = $(field).value.trim();
+    if (code.length !== 2) return;
+    send({ type, code });
+    $(field).value = '';
+    $(field).blur();
+  };
+}
+$('strikeCode').oninput = $('shieldCode').oninput = armDrawer;
 $('report').onclick = () => { reporting = !reporting; render(); };
 $('meetingBtn').onclick = () => { if (confirm(`${t('call_meeting')}?`)) send({ type: 'meeting' }); };
 for (const b of document.querySelectorAll('.leave')) b.onclick = () => { if (confirm(t('confirm_leave'))) send({ type: 'leave' }); };
