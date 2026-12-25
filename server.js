@@ -61,7 +61,7 @@ function handle(ws, msg) {
   const me = game.players.get(ws.pid);
   if (!me) return;
   me.seen = now;
-  if (msg.type === 'pos') return game.setPosition(me, msg); // goes out with the next tick
+  let notice = null;
   switch (msg.type) {
     case 'plan': game.setPlan(me, msg.rooms, msg.stations); break;
     case 'joker': game.joker(me, msg.name, msg.station, now); break;
@@ -69,18 +69,33 @@ function handle(ws, msg) {
     case 'addBot': game.addBot(me, now); break;
     case 'removeBots': game.removeBots(me, now); break;
     case 'start': game.start(me, now); break;
+    case 'testStart': game.testStart(me, now); break;
+    case 'test': game.testAction(me, msg.action, now); break;
+    case 'checkin': game.checkin(me, msg.room, now); break;
     case 'enter': game.enter(me, msg.code, now); break;
     case 'use': game.use(me, msg.station, now); break;
     case 'cancel': game.cancel(me); break;
     case 'done': game.done(me, now); break;
-    case 'strike': game.strike(me, msg.id, now); break;
+    case 'arrive': game.arrive(me, now); break;
+    case 'look': game.look(me, msg.room, now); break;
+    case 'strike': notice = game.strikeCode(me, msg.code, now) ?? 'kill_ok'; break;
+    case 'shield': game.medic(me, msg.code, now); notice = 'shield_set'; break;
+    case 'report': game.reportCode(me, msg.code, now); break;
     case 'sabotage': game.startSabotage(me, now); break;
-    case 'report': game.report(me, msg.id, now); break;
+    case 'blackout': game.blackout(me, now); break;
     case 'meeting': game.callMeeting(me, now); break;
     case 'vote': game.vote(me, msg.id, now); break;
+    case 'pause': game.pause(me, now); break;
+    case 'resume': game.resume(me, now); break;
+    case 'kick': game.kick(me, msg.id, now); break;
     case 'lobby': game.backToLobby(me); break;
     case 'leave': game.leave(me.id, now); ws.pid = null; send(ws, { type: 'gone' }); break;
     default: return;
+  }
+  if (notice) send(ws, { type: 'error', key: notice });
+  // Whoever was taken out is told so.
+  for (const other of wss.clients) {
+    if (other.pid && !game.players.has(other.pid)) { other.pid = null; send(other, { type: 'gone' }); }
   }
   broadcast();
 }

@@ -23,50 +23,49 @@ npm start
 
 Dann die angezeigte Adresse im selben WLAN öffnen. Nur in diesem Fall muss der PC anbleiben.
 
-## Aufgaben
-
-Kabel reparieren, Karte durchziehen, Daten übertragen, Steinschlag abwehren, Müll rauslassen, Antenne ausrichten,
-Signal nachspielen, Fenster putzen, Sicherungen, Zahlenschloss, Mischpult, Code merken, Akku laden und eigene
-echte Aufgaben. „Überraschung“ gibt jedem Raum wechselnde Spiele.
-
-## Standort, Geräte und Geheimfach
-
-- **Treffpunkt und Standort:** Der Host setzt 🚩 auf den Plan. Dort beginnt jede Runde: Richtung Karten-Oberkante
-  schauen und den Knopf tippen. Danach
-  schätzt das Handy den Weg aus Schritten und Kompass. Das ist ungenau; mit „Standort korrigieren“
-  tippst du deinen Punkt wieder an die richtige Stelle.
-- **Planen im Gehen:** Der Host sieht seinen Punkt im Editor und setzt Raum-Ecken und Aufgaben dort, wo er steht.
-  Alle Mitspieler sehen die fertige Karte.
-- **Aufgaben öffnen:** ab 1 m Abstand mit „Öffnen“; ist eine Wand im Weg, mit „Trotzdem öffnen“.
-- **Mit Zetteln (zweiter Modus):** Der Host stellt „Mit Zetteln“ ein, druckt die Codes und hängt sie auf. Dann öffnen
-  Aufgaben nur mit dem Code.
-- **Allein testen:** Der Host kann in der Lobby Bots dazuholen (mindestens drei Spieler). Sie laufen, erledigen
-  Aufgaben, melden Gefundene und stimmen ab.
-- **Wieder einsteigen:** Mit demselben Namen kommst du in eine laufende Runde zurück, als Geist, wenn du vorher
-  ausgeschaltet warst.
-- **Garten:** Läufst du über den Rand hinaus oder schiebst einen Raum dorthin, wird die Karte größer.
-- **Attrappen:** Der Maulwurf hat Aufgaben, die echt aussehen, aber nicht zum Fortschritt zählen.
-- **Herzmonitor und Lagekarte** werden wie Aufgaben platziert und für 15 s geöffnet.
-- **Geheimfach:** Rolle, Anschlag, Sabotage und Joker sieht man nur nach langem Drücken.
-
-## Joker des Maulwurfs (je einmal pro Runde)
-
-Augen zu (8 s), Einfrieren (10 s), eine Aufgabe sperren (45 s), Funkstille (25 s ohne Meldung) und eine
-erledigte Aufgabe zurücksetzen.
-
 ## So wird gespielt
 
-1. Zuerst beitritt = Host. Der Host fügt die Räume hinzu (oder läuft sie ab), setzt den Treffpunkt 🚩 und unter „Aufgaben setzen“ die Aufgaben auf die Karte.
-2. Spiel starten. Aufgaben: hingehen, „Öffnen“, Mini-Spiel lösen.
-3. Der Maulwurf tippt jemandem auf die Schulter und wählt den Namen aus. Die Person bleibt stumm dort.
-4. Wer sie findet, tippt „Jemanden gefunden“. Oder jeder ruft einmal pro Runde eine Versammlung.
-5. Reden, abstimmen.
-6. Stromausfall: Jemand muss rechtzeitig in den angezeigten Raum und „Reparieren“ tippen.
+1. Wer zuerst beitritt, ist Host. Er zeichnet die Räume (gleicher Name = ein Raum) und setzt Aufgaben auf die Karte. Der Treffpunkt 🚩 ist freiwillig.
+2. Spiel starten. Alle checken per Knopf in dem Raum ein, in dem sie gerade sind („Unterwegs“ für den Weg). Aufgaben lassen sich nur im eingecheckten Raum öffnen.
+3. Jeder hat oben links einen 2-stelligen Code. Der Maulwurf gibt im Geheimfach den Code des Opfers ein. Dessen Handy zeigt „LEICHE“.
+4. Wer die Leiche findet, tippt „Jemanden gefunden“ und gibt ihren Code ein. Oder man ruft einmal pro Runde eine Versammlung.
+5. Meeting: Wer ist gestorben, wo war ich zuletzt, reden, abstimmen. Danach sind Tote Geister.
 
 Die Bewohner gewinnen mit allen Aufgaben oder wenn der Maulwurf rausgewählt ist. Der Maulwurf gewinnt,
-wenn die Bewohner nicht mehr in der Mehrheit sind oder ein Stromausfall nicht behoben wird.
+wenn die Bewohner nicht mehr in der Mehrheit sind oder eine Alarm-Sabotage nicht repariert wird.
 
-Auf der Karte siehst du nur deinen eigenen Punkt; andere zeigt allein die Lagekarte, ohne Namen.
+## Aufgaben nach Kategorie
 
-Der Grundriss wird auf dem Host-Handy gemerkt. Ein Neustart des Servers beendet die laufende Runde.
-Verlassene Spiele räumt der Server nach 5 Minuten auf.
+- **Überwachung:** Cams (wer in dem Raum gerade beobachtet wird, sieht eine Warnung; ein Kill ist live zu sehen), Herzmonitor, Lagekarte (Anzahl je Raum).
+- **Zeitaufgabe:** Lauf-Aufgabe: in Raum A starten, vor Ablauf in Raum B einchecken. Braucht mindestens 2 Räume.
+- **Technik, Haushalt, Köpfchen:** die Mini-Spiele. „Überraschung“ wechselt jedes Mal.
+
+Der Maulwurf bekommt eigene Fake-Aufgaben, die nicht zum Fortschritt zählen.
+
+## Spezialrollen (zufällig verteilt)
+
+- **Detektiv:** bekommt beim Melden einer Leiche als Einziger Hinweise (Todeszeit, Raum, Sabotage).
+- **Sanitäter:** einmal pro Runde Schild per Code. Der Kill schlägt fehl, die Abklingzeit beginnt neu.
+- **Köder:** 10 s nach seinem Tod geht für alle der Alarm los, mit seinem letzten Raum.
+
+## Sabotage und Joker
+
+Blackout (15 s kein Raum-Überblick für die Bewohner, nur Melden per Code), Alarm-Sabotage (muss repariert werden),
+dazu einmalige Joker: Augen zu, Einfrieren, Sperren, Funkstille, Zurücksetzen.
+
+## Host-Werkzeuge
+
+Pause (alle Uhren stehen, weiter mit 10 s Countdown), Runde beenden, Spieler entfernen (⚙️).
+
+## Testen
+
+- **Testmodus (allein):** in der Lobby „🧪 Testmodus“. Ein Übungsraum mit allen Aufgaben; über den 🧪-Knopf
+  wechselst du die Rolle, löst Blackout, Meeting, Leiche oder Beobachtung aus und siehst die Codes der Bots.
+- **Mit Bots:** in der Lobby Bots hinzufügen und normal starten.
+- **Regeln prüfen:** `npm test`
+
+## Hinweise
+
+- Neu laden oder kurz offline ist kein Problem: Die Sitzung wird gemerkt. Mit demselben Namen kommt man auch zurück.
+- Vibrieren geht auf Android, iPhones unterstützen es im Browser nicht.
+- Der Grundriss wird auf dem Host-Handy gemerkt. Ein Neustart des Servers beendet die laufende Runde.
