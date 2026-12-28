@@ -87,7 +87,7 @@ const CATEGORIES = {
   watch: ['cams', 'vitals', 'radar'],
   time: ['sprint'],
   tech: ['wires', 'card', 'download', 'rocks', 'calibrate', 'simon', 'switches', 'numbers', 'slider', 'screws', 'hold', 'safe', 'laser', 'pipes', 'radio', 'lockpick'],
-  house: ['trash', 'wipe', 'plants', 'pairs', 'order', 'suitcase', 'mosquito', 'custom'],
+  house: ['trash', 'wipe', 'plants', 'pairs', 'order', 'mosquito', 'custom'],
   brain: ['memory', 'math', 'maze', 'colors', 'odd', 'shadows', 'tower', 'clock', 'scale'],
   other: ['mix', 'meet'],
 };

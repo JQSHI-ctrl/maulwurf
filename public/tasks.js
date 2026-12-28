@@ -1,7 +1,7 @@
 'use strict';
 // The mini games. Each one fills `box` and calls finish() once when solved.
 // box leaves the page when the task is closed, which ends all timers.
-const ICONS = { mix: '🎲', numbers: '🔢', wires: '🔌', card: '💳', download: '📡', rocks: '☄️', trash: '🗑️', calibrate: '🎯', simon: '🚦', wipe: '🧽', switches: '💡', slider: '🎚️', memory: '🧠', hold: '✋', pairs: '🧦', math: '➗', plants: '🪴', maze: '🧩', colors: '🎨', screws: '🔩', odd: '👀', order: '📚', sprint: '⏱️', cams: '📹', vitals: '❤️', radar: '🗺️', meet: '🚩', custom: '🏠', safe: '🔐', laser: '🪞', pipes: '🚰', radio: '📻', suitcase: '🧳', shadows: '👤', mosquito: '🦟', lockpick: '🗝️', tower: '🧱', clock: '🕰️', scale: '⚖️' };
+const ICONS = { mix: '🎲', numbers: '🔢', wires: '🔌', card: '💳', download: '📡', rocks: '☄️', trash: '🗑️', calibrate: '🎯', simon: '🚦', wipe: '🧽', switches: '💡', slider: '🎚️', memory: '🧠', hold: '✋', pairs: '🧦', math: '➗', plants: '🪴', maze: '🧩', colors: '🎨', screws: '🔩', odd: '👀', order: '📚', sprint: '⏱️', cams: '📹', vitals: '❤️', radar: '🗺️', meet: '🚩', custom: '🏠', safe: '🔐', laser: '🪞', pipes: '🚰', radio: '📻', shadows: '👤', mosquito: '🦟', lockpick: '🗝️', tower: '🧱', clock: '🕰️', scale: '⚖️' };
 
 const GAMES = (() => {
   const random = (n) => Math.floor(Math.random() * n);
@@ -575,51 +575,6 @@ const GAMES = (() => {
         return !solved;
       });
       box.append(how('radio'), screen, value, range);
-    },
-
-    suitcase(box, { finish }) {
-      // Ways to cut the 4 x 4 case into pieces; each letter is one piece.
-      const cuts = ['aabbaccbdccedfee', 'aaabcdabcddbceee', 'abbbabccadecddee', 'aabcaabcddbcdeee', 'aaaabbcdbecdeecd'];
-      const cut = cuts[random(cuts.length)];
-      const pieces = [...new Set(cut)].map((letter, n) => {
-        const cells = [...cut].flatMap((ch, i) => (ch === letter ? [[i % 4, Math.floor(i / 4)]] : []));
-        const x0 = Math.min(...cells.map((c) => c[0])), y0 = Math.min(...cells.map((c) => c[1]));
-        return { letter, colour: ['#ff4d5e', '#3ea6ff', '#ffd23f', '#43d69b', '#d16bff', '#ff9d3f'][n], cells: cells.map(([x, y]) => [x - x0, y - y0]), at: null };
-      });
-      let held = null, solved = false;
-      const grid = div('case');
-      const tray = div('tray');
-      const covers = (p, x, y) => p.at && p.cells.some(([cx, cy]) => p.at[0] + cx === x && p.at[1] + cy === y);
-      const fits = (p, ax, ay) => p.cells.every(([cx, cy]) => ax + cx < 4 && ay + cy < 4 && !pieces.some((o) => o !== p && covers(o, ax + cx, ay + cy)));
-      const tap = (x, y) => {
-        if (solved) return;
-        const there = pieces.find((p) => covers(p, x, y));
-        if (there) { there.at = null; held = there; }
-        else if (held) {
-          // Any of the piece's blocks may be the one that lands on the tapped square.
-          const spot = held.cells.map(([cx, cy]) => [x - cx, y - cy]).find(([ax, ay]) => ax >= 0 && ay >= 0 && fits(held, ax, ay));
-          if (!spot) { beep(150); return; }
-          held.at = spot; held = null; beep(500);
-        }
-        paint();
-      };
-      const paint = () => {
-        grid.replaceChildren(...Array.from({ length: 16 }, (_, i) => {
-          const p = pieces.find((q) => covers(q, i % 4, Math.floor(i / 4)));
-          return el('button', { style: p ? `background:${p.colour}` : '', onclick: () => tap(i % 4, Math.floor(i / 4)) });
-        }));
-        tray.replaceChildren(...pieces.filter((p) => !p.at).map((p) => {
-          const mini = svg('svg', { viewBox: '0 0 4 4' });
-          for (const [x, y] of p.cells) mini.append(svg('rect', { x, y, width: 0.92, height: 0.92, fill: p.colour }));
-          const b = el('button', { className: p === held ? 'on' : '', onclick: () => { held = p; paint(); } });
-          b.dataset.piece = p.letter;
-          b.append(mini);
-          return b;
-        }));
-        if (!solved && pieces.every((p) => p.at)) { solved = true; finish(); }
-      };
-      paint();
-      box.append(how('suitcase'), grid, tray);
     },
 
     shadows(box, { finish }) {
