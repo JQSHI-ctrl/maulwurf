@@ -159,11 +159,12 @@ li.category { background:none; border:0; padding:6px 2px 0; margin:6px 0 0; colo
 .plan circle.me { fill:#3ea6ff; stroke:#fff; stroke-width:.15; }
 button.kick { width:auto; min-height:30px; margin:0; padding:0 9px; flex:none; }
 /* fixed things that stay over everything */
-#badge { position:fixed; top:8px; left:8px; z-index:65; background:var(--accent); color:#201500; font-weight:900; border-radius:12px; padding:5px 12px; font-size:18px; }
-#hostBar { position:fixed; top:8px; left:50%; transform:translateX(-50%); z-index:66; display:flex; gap:6px; }
+#badge { position:fixed; top:4px; left:50%; transform:translateX(-50%); z-index:65; background:var(--accent); color:#201500; font-weight:900; border-radius:14px; padding:0 14px; display:flex; align-items:center; gap:8px; line-height:1; white-space:nowrap; }
+#badge small { color:inherit; font-size:12px; } #badge b { font-size:72px; line-height:1.05; }
+#hostBar { position:fixed; top:10px; left:8px; z-index:66; display:flex; gap:6px; }
 #hostBar button { width:auto; min-height:34px; margin:0; padding:3px 10px; white-space:nowrap; font-size:14px; }
 #testBtn { position:fixed; left:8px; bottom:90px; width:52px; z-index:66; border-color:var(--accent); }
-#watched { position:fixed; left:0; right:0; top:48px; z-index:58; pointer-events:none; background:var(--bad); font-size:28px; font-weight:900; text-align:center; padding:14px 6px; animation:blink .5s infinite alternate; }
+#watched { position:fixed; left:0; right:0; top:84px; z-index:58; pointer-events:none; background:var(--bad); font-size:28px; font-weight:900; text-align:center; padding:14px 6px; animation:blink .5s infinite alternate; }
 #sprint { position:fixed; left:8px; right:8px; bottom:12px; z-index:36; background:var(--card); border:2px solid var(--accent); border-radius:16px; padding:10px 12px; text-align:center; }
 #sprint .bar { height:18px; background:#090b24; border-radius:9px; overflow:hidden; margin-top:6px; }
 #sprint .bar i { display:block; height:100%; background:linear-gradient(90deg, var(--bad), var(--accent)); transition:width 1s linear; }
@@ -181,3 +182,30 @@ button.kick { width:auto; min-height:30px; margin:0; padding:0 9px; flex:none; }
 #meetingInfo .status b { font-size:24px; } #meetingInfo .clue { border-color:var(--accent); }
 .center { justify-content:center; } .screen { border:6px solid #555b9c; border-radius:18px; background:#090b24; min-height:200px; padding:8px; margin-top:10px; }
 .codebar input::placeholder { letter-spacing:0; font-size:14px; }
+body.playing main, body.playing .overlay { padding-top:92px; }
+.mole.card, #moleBox { border-color:var(--line); background:var(--card); }
+#pad { z-index:39; }
+#padDots { font-size:34px; letter-spacing:14px; color:var(--muted); margin-bottom:12px; }
+#padKeys { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; max-width:270px; }
+#padKeys button { margin:0; font-size:22px; } #padKeys button:last-child { grid-column:2; }
+#pad > #padClose { max-width:270px; margin-top:14px; }
+#corpseCode { font-size:130px; font-weight:900; line-height:1.1; color:var(--accent); }
+body.playing .hud { position:static; } /* the big code would cover a sticky bar */
+body.playing::before { content:""; position:fixed; top:0; left:0; right:0; height:84px; z-index:59; background:var(--bg); } /* nothing shows through behind the code */
+/* more mini games */
+input.wide { padding:0; border:0; background:none; height:56px; } h1.hit { color:var(--good); }
+.tiles { display:grid; grid-template-columns:repeat(4, 1fr); gap:4px; } .tiles button { margin:0; padding:2px; border-radius:10px; aspect-ratio:1; } .tiles svg { display:block; width:100%; }
+.case { display:grid; grid-template-columns:repeat(4, 1fr); gap:3px; max-width:280px; border:8px solid #8a6b4a; border-radius:14px; padding:3px; } .case button { margin:0; aspect-ratio:1; padding:0; border-radius:8px; min-height:0; }
+.tray { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:12px; } .tray button { width:76px; height:76px; margin:0; padding:8px; } .tray svg { width:100%; height:100%; } .tray button.on { border-color:var(--accent); background:#4a3a12; }
+.five button { font-size:30px; padding:4px 0; margin:0; } .five button.on { border-color:var(--accent); } .five button.lit { border-color:var(--good); }
+.shade { filter:brightness(0); display:block; } .five button:has(.shade) { background:#c9cdf5; }
+.arena { position:relative; height:42vh; border-radius:18px; border:2px solid var(--line); background:#101441; overflow:hidden; }
+.bug { position:absolute; font-size:44px; transform:translate(-50%, -50%); transition:left .25s, top .25s; pointer-events:none; }
+.pins { display:flex; justify-content:center; gap:16px; background:#555b9c; border-radius:18px; padding:14px; }
+.pin { position:relative; width:44px; height:200px; background:linear-gradient(#43d69b77 0 26%, #090b24 26%); border-radius:8px; }
+.pin i { position:absolute; left:6px; right:6px; height:18%; background:#d9dbf0; border-radius:6px; } .pin.ok i { background:var(--good); }
+.site { position:relative; height:230px; background:#090b24; border-radius:18px; overflow:hidden; }
+.block { position:absolute; height:32px; background:linear-gradient(#ff9d3f, #c9671b); border-radius:5px; } .block.base { background:#555b9c; }
+.dialface { max-width:290px; margin:0 auto; }
+.balance { padding:24px 0 6px; } .beam { display:flex; justify-content:space-between; border-bottom:8px solid #8a6b4a; transition:transform .3s; } .dish { min-width:90px; background:var(--card); border:2px solid var(--line); border-radius:14px 14px 0 0; padding:10px; font-weight:800; font-size:22px; } .foot { color:#8a6b4a; font-size:34px; line-height:1; }
+.five.three { grid-template-columns:repeat(3, 1fr); } .five.three button { font-size:18px; padding:10px 0; }

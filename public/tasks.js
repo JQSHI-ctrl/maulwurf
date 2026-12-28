@@ -1,7 +1,7 @@
 'use strict';
 // The mini games. Each one fills `box` and calls finish() once when solved.
 // box leaves the page when the task is closed, which ends all timers.
-const ICONS = { mix: '🎲', numbers: '🔢', wires: '🔌', card: '💳', download: '📡', rocks: '☄️', trash: '🗑️', calibrate: '🎯', simon: '🚦', wipe: '🧽', switches: '💡', slider: '🎚️', memory: '🧠', hold: '✋', pairs: '🧦', math: '➗', plants: '🪴', maze: '🧩', colors: '🎨', screws: '🔩', odd: '👀', order: '📚', sprint: '⏱️', cams: '📹', vitals: '❤️', radar: '🗺️', meet: '🚩', custom: '🏠' };
+const ICONS = { mix: '🎲', numbers: '🔢', wires: '🔌', card: '💳', download: '📡', rocks: '☄️', trash: '🗑️', calibrate: '🎯', simon: '🚦', wipe: '🧽', switches: '💡', slider: '🎚️', memory: '🧠', hold: '✋', pairs: '🧦', math: '➗', plants: '🪴', maze: '🧩', colors: '🎨', screws: '🔩', odd: '👀', order: '📚', sprint: '⏱️', cams: '📹', vitals: '❤️', radar: '🗺️', meet: '🚩', custom: '🏠', safe: '🔐', laser: '🪞', pipes: '🚰', radio: '📻', suitcase: '🧳', shadows: '👤', mosquito: '🦟', lockpick: '🗝️', tower: '🧱', clock: '🕰️', scale: '⚖️' };
 
 const GAMES = (() => {
   const random = (n) => Math.floor(Math.random() * n);
@@ -434,6 +434,358 @@ const GAMES = (() => {
         beep(350 + n * 60);
         if (next++ === 7) finish();
       } }))));
+    },
+
+    safe(box, { finish }) {
+      const value = el('h1', {}, '0');
+      const range = el('input', { type: 'range', min: 0, max: 30, value: 0, className: 'wide' });
+      const lamps = [0, 1, 2].map(() => el('span', {}, '⚪'));
+      let found = 0, secret = 3 + random(27), timer = null;
+      range.oninput = () => {
+        clearTimeout(timer);
+        value.textContent = range.value;
+        const hit = Number(range.value) === secret;
+        value.classList.toggle('hit', hit);
+        if (!hit) { beep(90, 25); return; }
+        beep(1200, 60); navigator.vibrate?.(60);
+        // Staying on the number for a moment locks it in.
+        timer = setTimeout(() => {
+          if (!box.isConnected) return;
+          lamps[found].textContent = '🟢';
+          value.classList.remove('hit');
+          beep(700, 200);
+          if (++found === 3) { range.disabled = true; finish(); return; }
+          let next;
+          do { next = random(31); } while (Math.abs(next - secret) < 6);
+          secret = next;
+        }, 700);
+      };
+      box.append(how('safe'), div('files', ...lamps), value, range);
+    },
+
+    laser(box, { finish }) {
+      const rows = mixed([0, 1, 2, 3, 4]);
+      const [a, b, c] = rows;
+      // The beam must go: along row a, over to row b at column 1, over to row c at column 3.
+      const solution = { [`1,${a}`]: b > a ? '\\' : '/', [`1,${b}`]: b > a ? '\\' : '/', [`3,${b}`]: c > b ? '\\' : '/', [`3,${c}`]: c > b ? '\\' : '/' };
+      const mirrors = new Map(Object.keys(solution).map((k) => [k, random(2) ? '/' : '\\']));
+      const first = `1,${a}`;
+      mirrors.set(first, solution[first] === '/' ? '\\' : '/');
+      for (const k of mixed(['0,' + rows[3], '2,' + rows[4], '4,' + rows[3], '2,' + rows[3]]).slice(0, 2)) mirrors.set(k, random(2) ? '/' : '\\');
+      const area = svg('svg', { viewBox: '-20 0 300 250', class: 'play board' });
+      let solved = false;
+      const paint = () => {
+        let x = -1, y = a, dx = 1, dy = 0;
+        const points = [`-20,${a * 50 + 25}`];
+        for (let steps = 0; steps < 40; steps++) {
+          x += dx; y += dy;
+          if (x < 0 || x > 4 || y < 0 || y > 4) break;
+          points.push(`${x * 50 + 25},${y * 50 + 25}`);
+          const m = mirrors.get(`${x},${y}`);
+          if (m === '/') [dx, dy] = [-dy, -dx];
+          else if (m === '\\') [dx, dy] = [dy, dx];
+        }
+        points.push(`${x * 50 + 25},${y * 50 + 25}`);
+        const won = x > 4 && y === c;
+        area.replaceChildren(
+          svg('text', { x: 268, y: c * 50 + 35, 'font-size': 28, 'text-anchor': 'middle' }, won ? '💥' : '🎯'),
+          svg('polyline', { points: points.join(' '), fill: 'none', stroke: won ? '#43d69b' : '#ff4d5e', 'stroke-width': 5 }),
+          ...[...mirrors].map(([k, m]) => {
+            const [mx, my] = k.split(',').map(Number);
+            const g = svg('g', { 'data-mirror': k });
+            g.append(svg('rect', { x: mx * 50 + 3, y: my * 50 + 3, width: 44, height: 44, rx: 8, fill: '#ffffff18' }),
+              svg('line', { x1: mx * 50 + 10, x2: mx * 50 + 40, y1: my * 50 + (m === '/' ? 40 : 10), y2: my * 50 + (m === '/' ? 10 : 40), stroke: '#bfe9ff', 'stroke-width': 7, 'stroke-linecap': 'round' }));
+            g.onpointerdown = () => { if (solved) return; mirrors.set(k, m === '/' ? '\\' : '/'); beep(500); paint(); };
+            return g;
+          }));
+        if (won && !solved) { solved = true; finish(); }
+      };
+      paint();
+      box.append(how('laser'), area);
+    },
+
+    pipes(box, { finish }) {
+      // A way from the top left to the bottom right, only going right or down.
+      const moves = mixed([1, 1, 1, 2, 2, 2]); // 1 = east, 2 = south
+      const need = new Map();
+      let x = 0, y = 0, from = 3;
+      for (const move of [...moves, 1]) {
+        need.set(y * 4 + x, [from, move]);
+        from = (move + 2) % 4;
+        if (move === 1) x++; else y++;
+      }
+      const tiles = Array.from({ length: 16 }, (_, i) => {
+        const sides = need.get(i) ?? (random(2) ? [0, 2] : [0, 1]);
+        return { sides, turn: random(4) };
+      });
+      const open = (i) => tiles[i].sides.map((s) => (s + tiles[i].turn) % 4);
+      const water = () => {
+        const wet = new Set();
+        let i = 0, side = 3;
+        while (i !== null && !wet.has(i) && open(i).includes(side)) {
+          wet.add(i);
+          const out = open(i).find((s) => s !== side);
+          const col = i % 4 + [0, 1, 0, -1][out], row = Math.floor(i / 4) + [-1, 0, 1, 0][out];
+          if (i === 15 && out === 1) return { wet, done: true };
+          i = col >= 0 && col < 4 && row >= 0 && row < 4 ? row * 4 + col : null;
+          side = (out + 2) % 4;
+        }
+        return { wet, done: false };
+      };
+      while (water().done) tiles[0].turn = (tiles[0].turn + 1) % 4;
+      let solved = false;
+      const buttons = tiles.map((tile, i) => el('button', { onclick: () => {
+        if (solved) return;
+        tile.turn = (tile.turn + 1) % 4; beep(350); paint();
+      } }));
+      const paint = () => {
+        const { wet, done } = water();
+        buttons.forEach((b, i) => {
+          const pic = svg('svg', { viewBox: '0 0 40 40' });
+          for (const s of open(i)) pic.append(svg('line', { x1: 20, y1: 20, x2: [20, 40, 20, 0][s], y2: [0, 20, 40, 20][s], stroke: wet.has(i) ? '#3ea6ff' : '#8b90b8', 'stroke-width': 11 }));
+          pic.append(svg('circle', { cx: 20, cy: 20, r: 5.5, fill: wet.has(i) ? '#3ea6ff' : '#8b90b8' }));
+          b.replaceChildren(pic);
+        });
+        if (done && !solved) { solved = true; finish(); }
+      };
+      paint();
+      box.append(how('pipes'), div('files', '🚰 ⬇️'), div('tiles', ...buttons), div('files', '⬇️ 🪣'));
+    },
+
+    radio(box, { finish }) {
+      const goal = 890 + random(180);
+      const range = el('input', { type: 'range', min: 880, max: 1080, value: goal > 980 ? 890 : 1070, className: 'wide' });
+      const value = el('h2');
+      const wave = svg('polyline', { fill: 'none', stroke: '#43d69b', 'stroke-width': 3 });
+      const screen = svg('svg', { viewBox: '0 0 300 100', class: 'board' });
+      screen.append(wave);
+      let clear = 0, phase = 0, solved = false;
+      loop(box, 80, () => {
+        const off = Math.abs(range.value - goal);
+        const noise = Math.min(1, off / 40);
+        phase += 0.5;
+        wave.setAttribute('points', Array.from({ length: 61 }, (_, i) => `${i * 5},${50 + (1 - noise) * 30 * Math.sin(i / 4 + phase) + noise * (random(70) - 35)}`).join(' '));
+        wave.setAttribute('stroke', off <= 3 ? '#43d69b' : '#a9aee0');
+        value.textContent = `${(range.value / 10).toFixed(1)} MHz`;
+        clear = off <= 3 ? clear + 1 : 0;
+        if (clear === 1) beep(880, 150);
+        if (clear < 15) return true;
+        solved = range.disabled = true;
+        finish();
+        return !solved;
+      });
+      box.append(how('radio'), screen, value, range);
+    },
+
+    suitcase(box, { finish }) {
+      // Ways to cut the 4 x 4 case into pieces; each letter is one piece.
+      const cuts = ['aabbaccbdccedfee', 'aaabcdabcddbceee', 'abbbabccadecddee', 'aabcaabcddbcdeee', 'aaaabbcdbecdeecd'];
+      const cut = cuts[random(cuts.length)];
+      const pieces = [...new Set(cut)].map((letter, n) => {
+        const cells = [...cut].flatMap((ch, i) => (ch === letter ? [[i % 4, Math.floor(i / 4)]] : []));
+        const x0 = Math.min(...cells.map((c) => c[0])), y0 = Math.min(...cells.map((c) => c[1]));
+        return { letter, colour: ['#ff4d5e', '#3ea6ff', '#ffd23f', '#43d69b', '#d16bff', '#ff9d3f'][n], cells: cells.map(([x, y]) => [x - x0, y - y0]), at: null };
+      });
+      let held = null, solved = false;
+      const grid = div('case');
+      const tray = div('tray');
+      const covers = (p, x, y) => p.at && p.cells.some(([cx, cy]) => p.at[0] + cx === x && p.at[1] + cy === y);
+      const fits = (p, ax, ay) => p.cells.every(([cx, cy]) => ax + cx < 4 && ay + cy < 4 && !pieces.some((o) => o !== p && covers(o, ax + cx, ay + cy)));
+      const tap = (x, y) => {
+        if (solved) return;
+        const there = pieces.find((p) => covers(p, x, y));
+        if (there) { there.at = null; held = there; }
+        else if (held) {
+          // Any of the piece's blocks may be the one that lands on the tapped square.
+          const spot = held.cells.map(([cx, cy]) => [x - cx, y - cy]).find(([ax, ay]) => ax >= 0 && ay >= 0 && fits(held, ax, ay));
+          if (!spot) { beep(150); return; }
+          held.at = spot; held = null; beep(500);
+        }
+        paint();
+      };
+      const paint = () => {
+        grid.replaceChildren(...Array.from({ length: 16 }, (_, i) => {
+          const p = pieces.find((q) => covers(q, i % 4, Math.floor(i / 4)));
+          return el('button', { style: p ? `background:${p.colour}` : '', onclick: () => tap(i % 4, Math.floor(i / 4)) });
+        }));
+        tray.replaceChildren(...pieces.filter((p) => !p.at).map((p) => {
+          const mini = svg('svg', { viewBox: '0 0 4 4' });
+          for (const [x, y] of p.cells) mini.append(svg('rect', { x, y, width: 0.92, height: 0.92, fill: p.colour }));
+          const b = el('button', { className: p === held ? 'on' : '', onclick: () => { held = p; paint(); } });
+          b.dataset.piece = p.letter;
+          b.append(mini);
+          return b;
+        }));
+        if (!solved && pieces.every((p) => p.at)) { solved = true; finish(); }
+      };
+      paint();
+      box.append(how('suitcase'), grid, tray);
+    },
+
+    shadows(box, { finish }) {
+      const set = mixed(['🐈', '🐕', '🐇', '🦆', '🐢', '🐘', '🦒', '🐟', '🦀', '🦋']).slice(0, 5);
+      let picked = null, found = 0;
+      const items = set.map((f) => el('button', { textContent: f, onclick: (e) => {
+        items.forEach((i) => i.classList.remove('on'));
+        e.currentTarget.classList.add('on');
+        picked = { f, b: e.currentTarget };
+      } }));
+      const shades = mixed(set).map((f) => {
+        const b = el('button', { onclick: () => {
+          if (!picked) return;
+          if (picked.f !== f) { beep(150); return; }
+          b.disabled = picked.b.disabled = true;
+          picked.b.classList.remove('on');
+          b.classList.add('lit');
+          picked = null;
+          beep(500 + found * 100);
+          if (++found === set.length) finish();
+        } }, el('span', { className: 'shade' }, f));
+        b.dataset.shade = f;
+        return b;
+      });
+      box.append(how('shadows'), div('five', ...items), div('five', ...shades));
+    },
+
+    mosquito(box, { finish }) {
+      const bug = div('bug', '🦟');
+      const arena = div('play arena', bug);
+      const score = el('h2', {}, '0 / 3');
+      let x = 50, y = 50, caught = 0, wait = 0, first = null;
+      const fly = () => { x = 8 + random(84); y = 8 + random(84); bug.style.left = `${x}%`; bug.style.top = `${y}%`; };
+      loop(box, 100, () => {
+        if (++wait >= 14) { wait = 0; fly(); }
+        return caught < 3;
+      });
+      const near = (e) => {
+        const r = bug.getBoundingClientRect();
+        return Math.hypot(e.clientX - r.x - r.width / 2, e.clientY - r.y - r.height / 2) < 90;
+      };
+      arena.onpointerdown = (e) => {
+        if (caught >= 3 || !near(e)) { first = null; return; }
+        // Two fingers clap; a mouse has only one, so there a click counts.
+        if (e.pointerType !== 'mouse' && !(first && first.id !== e.pointerId && Date.now() - first.at < 500)) { first = { id: e.pointerId, at: Date.now() }; return; }
+        first = null;
+        beep(200, 80); navigator.vibrate?.(80);
+        score.textContent = `${++caught} / 3`;
+        wait = 0;
+        if (caught === 3) { bug.textContent = '💥'; finish(); } else fly();
+      };
+      fly();
+      box.append(how('mosquito'), score, arena);
+    },
+
+    lockpick(box, { finish }) {
+      const pins = [0, 1, 2, 3].map(() => div('pin', el('i')));
+      let set = 0, at = 0, step = 4;
+      const paint = () => pins.forEach((p, i) => {
+        p.classList.toggle('ok', i < set);
+        p.firstChild.style.bottom = `${i < set ? 82 : i === set ? at : 0}%`;
+      });
+      loop(box, 40, () => {
+        if (set >= 4) return false;
+        at += step;
+        if (at >= 90 || at <= 0) { step = -step; at = Math.max(0, Math.min(90, at)); }
+        paint();
+        return true;
+      });
+      box.append(how('lockpick'), div('pins', ...pins), el('button', { className: 'primary stop', textContent: t('push'), onpointerdown: () => {
+        if (set >= 4) return;
+        if (at >= 68) { set++; at = 0; step = 4 + set; beep(400 + set * 150); }
+        else { set = Math.max(0, set - 1); at = 0; step = 4 + set; beep(150); }
+        paint();
+        if (set === 4) finish();
+      } }));
+    },
+
+    tower(box, { finish }) {
+      const site = div('site');
+      const score = el('h2', {}, '0 / 5');
+      let placed = [], x = 0, step = 1.6;
+      const swing = div('block');
+      const draw = (node, left, width, level) => { node.style.left = `${left}%`; node.style.width = `${width}%`; node.style.bottom = `${level * 34}px`; };
+      const width = () => placed.at(-1)?.width ?? 44;
+      loop(box, 30, () => {
+        if (placed.length >= 5) return false;
+        x += step;
+        if (x > 100 - width() || x < 0) { step = -step; x = Math.max(0, Math.min(100 - width(), x)); }
+        draw(swing, x, width(), placed.length + 1);
+        return true;
+      });
+      const drop = () => {
+        if (placed.length >= 5) return;
+        const below = placed.at(-1) ?? { left: 28, width: 44 };
+        const left = Math.max(x, below.left), right = Math.min(x + width(), below.left + below.width);
+        if (right - left < 7) { // missed: the tower falls
+          placed = []; beep(110, 300);
+          site.replaceChildren(base, swing);
+        } else {
+          const node = div('block');
+          draw(node, left, right - left, placed.length + 1);
+          placed.push({ left, width: right - left });
+          site.append(node);
+          beep(300 + placed.length * 120);
+        }
+        score.textContent = `${placed.length} / 5`;
+        if (placed.length === 5) { swing.remove(); finish(); }
+      };
+      const base = div('block base');
+      draw(base, 28, 44, 0);
+      site.append(base, swing);
+      box.append(how('tower'), score, site, el('button', { className: 'primary stop', textContent: t('drop'), onpointerdown: drop }));
+    },
+
+    clock(box, { finish }) {
+      const goal = { h: 1 + random(12), m: random(12) * 5 };
+      let h = goal.h % 12 + 1, m = (goal.m + 30) % 60, hand = null, solved = false;
+      const face = svg('svg', { viewBox: '-100 -100 200 200', class: 'play board dialface' });
+      const paint = () => {
+        const line = (turn, length, wide, colour) => svg('line', { x1: 0, y1: 0, x2: Math.sin(turn * 2 * Math.PI) * length, y2: -Math.cos(turn * 2 * Math.PI) * length, stroke: colour, 'stroke-width': wide, 'stroke-linecap': 'round' });
+        face.replaceChildren(svg('circle', { r: 96, fill: '#f3f4ff' }),
+          ...Array.from({ length: 12 }, (_, i) => svg('text', { x: Math.sin(((i + 1) / 12) * 2 * Math.PI) * 80, y: -Math.cos(((i + 1) / 12) * 2 * Math.PI) * 80 + 5, 'font-size': 15, 'text-anchor': 'middle', fill: '#1a1f4d' }, String(i + 1))),
+          line(m / 60, 68, 4, '#1a1f4d'), line(h / 12, 42, 8, '#ff4d5e'), svg('circle', { r: 6, fill: '#1a1f4d' }));
+      };
+      const turn = (e) => {
+        if (!hand || solved) return;
+        const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(face.getScreenCTM().inverse());
+        const part = (Math.atan2(p.x, -p.y) / (2 * Math.PI) + 1) % 1;
+        if (hand === 'h') h = Math.round(part * 12) || 12;
+        else m = (Math.round(part * 12) * 5) % 60;
+        paint();
+      };
+      face.onpointerdown = (e) => {
+        const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(face.getScreenCTM().inverse());
+        hand = Math.hypot(p.x, p.y) < 52 ? 'h' : 'm';
+        face.setPointerCapture(e.pointerId);
+        turn(e);
+      };
+      face.onpointermove = turn;
+      face.onpointerup = face.onpointercancel = () => {
+        hand = null;
+        if (!solved && h === goal.h && m === goal.m) { solved = true; finish(); }
+      };
+      paint();
+      box.append(how('clock'), el('h1', {}, `${goal.h}:${String(goal.m).padStart(2, '0')}`), face);
+    },
+
+    scale(box, { finish }) {
+      const weights = [1, 2, 3, 5, 7, 11];
+      const goal = mixed(weights).slice(0, 3).reduce((a, b) => a + b, 0);
+      const on = new Set();
+      const beam = div('beam', div('dish', `📦 ${goal}`), div('dish', '0'));
+      let solved = false;
+      const buttons = weights.map((w) => el('button', { textContent: `${w} kg`, onclick: (e) => {
+        if (solved) return;
+        if (!on.delete(w)) on.add(w);
+        e.currentTarget.classList.toggle('primary', on.has(w));
+        const sum = [...on].reduce((a, b) => a + b, 0);
+        beam.lastChild.textContent = sum;
+        beam.style.transform = `rotate(${Math.max(-12, Math.min(12, sum - goal))}deg)`;
+        beep(300 + sum * 20);
+        if (sum === goal) { solved = true; finish(); }
+      } }));
+      beam.style.transform = 'rotate(-12deg)';
+      box.append(how('scale'), div('balance', beam, div('foot', '▲')), div('five three', ...buttons));
     },
 
     custom(box, { finish, room }) {

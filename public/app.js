@@ -7,7 +7,7 @@ const guess = navigator.language.slice(0, 2);
 let lang = store.getItem('mw_lang') || (LANGS.includes(guess) ? guess : 'en');
 let token = store.getItem('mw_token');
 let photo = store.getItem('mw_photo');
-let ws, state = null, floor = 0, selected = null, reporting = false, jokerLock = false;
+let ws, state = null, floor = 0, selected = null, jokerLock = false;
 let bannerKey = '';
 const photos = new Map();
 
@@ -86,9 +86,9 @@ const savePlan = (rooms, stations) => send({ type: 'plan', rooms, stations });
 const CATEGORIES = {
   watch: ['cams', 'vitals', 'radar'],
   time: ['sprint'],
-  tech: ['wires', 'card', 'download', 'rocks', 'calibrate', 'simon', 'switches', 'numbers', 'slider', 'screws', 'hold'],
-  house: ['trash', 'wipe', 'plants', 'pairs', 'order', 'custom'],
-  brain: ['memory', 'math', 'maze', 'colors', 'odd'],
+  tech: ['wires', 'card', 'download', 'rocks', 'calibrate', 'simon', 'switches', 'numbers', 'slider', 'screws', 'hold', 'safe', 'laser', 'pipes', 'radio', 'lockpick'],
+  house: ['trash', 'wipe', 'plants', 'pairs', 'order', 'suitcase', 'mosquito', 'custom'],
+  brain: ['memory', 'math', 'maze', 'colors', 'odd', 'shadows', 'tower', 'clock', 'scale'],
   other: ['mix', 'meet'],
 };
 const categoryOf = (kind) => Object.keys(CATEGORIES).find((c) => CATEGORIES[c].includes(kind));
@@ -517,7 +517,7 @@ function applyLanguage() {
     ...kinds.map((k) => el('option', { value: k, textContent: `${ICONS[k]} ${t(`task_${k}`)}` })))));
 }
 
-const OVERLAYS = ['secret', 'tool', 'effect', 'meeting', 'deaths', 'dark', 'corpse', 'pause', 'witness', 'hostMenu', 'testPanel', 'banner', 'sprint', 'watched'];
+const OVERLAYS = ['pad', 'secret', 'tool', 'effect', 'meeting', 'deaths', 'dark', 'corpse', 'pause', 'witness', 'hostMenu', 'testPanel', 'banner', 'sprint', 'watched'];
 function render() {
   const phase = state?.phase;
   $('home').hidden = !!state;
@@ -525,9 +525,10 @@ function render() {
   $('play').hidden = !state || phase === 'lobby';
   keepAwake(!!state && phase !== 'lobby');
   $('badge').hidden = !state?.you.code || phase === 'lobby';
+  document.body.classList.toggle('playing', !$('badge').hidden);
   $('hostBar').hidden = !state?.you.host || phase === 'lobby';
   $('testBtn').hidden = !state?.test;
-  if (phase !== 'play') { jokerLock = false; reporting = false; closeDrawer(); closeTask(); }
+  if (phase !== 'play') { jokerLock = false; closePad(); closeDrawer(); closeTask(); }
   if (!state || phase === 'lobby') {
     for (const id of OVERLAYS) $(id).hidden = true;
     bannerKey = ''; view = null; lastRoom = null; deathsSeen = witnessSeen = 0;
@@ -593,7 +594,8 @@ function renderLobby() {
 function renderPlay() {
   const { you, sabotage } = state;
   const mole = you.role === 'mole';
-  $('badge').textContent = `${t('your_code')} ${you.code}`;
+  fill($('badge'), you.code, () => [el('small', {}, t('your_code')), el('b', {}, you.code)]);
+  $('corpseCode').textContent = you.code;
   $('secretRole').textContent = `${t(`role_${you.role}`)}${you.special ? ` · ${t(`role_${you.special}`)}` : ''}`;
   $('secretText').textContent = t(!you.alive ? 'ghost' : you.special ? `text_${you.special}` : `text_${you.role}`);
   $('roleText').textContent = t(!you.alive ? 'ghost' : withNotes() ? 'play_hint_notes' : 'play_hint');
@@ -608,10 +610,8 @@ function renderPlay() {
   renderTool();
   $('codebar').hidden = !withNotes();
 
-  $('medicBox').hidden = !you.shieldReady || !you.alive;
   $('moleBox').hidden = !mole || !you.alive;
-  $('strike').textContent = you.strikeIn ? `☠️ ${secs(you.strikeIn)} s` : `☠️ ${t('strike')}`;
-  $('strike').disabled = you.strikeIn > 0;
+  $('cooldown').textContent = you.strikeIn ? `☠️ ${secs(you.strikeIn)} s` : '☠️ ✓';
   $('blackout').textContent = you.blackoutIn ? t('blackout_wait', { s: secs(you.blackoutIn) }) : `💡 ${t('blackout')}`;
   $('blackout').disabled = you.blackoutIn > 0;
   $('sabotage').textContent = you.sabotageIn ? t('sabotage_wait', { s: secs(you.sabotageIn) }) : `🚨 ${t('sabotage')}`;
@@ -629,9 +629,8 @@ function renderPlay() {
     })) : []),
   ]);
   renderEffect();
-  $('report').hidden = !you.alive;
-  $('report').disabled = state.silent > 0;
-  $('reportBox').hidden = !reporting || !you.alive;
+  $('padBtn').hidden = !you.alive;
+  if (!you.alive) closePad();
   $('meetingBtn').hidden = !you.alive || !you.meetings;
   $('meetingBtn').disabled = !!sabotage || state.silent > 0 || !!you.dark;
   $('silent').hidden = !state.silent || !you.alive;
@@ -759,7 +758,8 @@ function renderHost() {
   const { you, players, paused, phase } = state;
   if (!you.host) { $('hostMenu').hidden = true; return; }
   $('pauseBtn').hidden = phase !== 'play' && phase !== 'meeting';
-  $('pauseBtn').textContent = paused ? `▶️ ${t('resume')}` : `⏸ ${t('pause_btn')}`;
+  $('pauseBtn').textContent = paused ? '▶️' : '⏸';
+  $('pauseBtn').title = t(paused ? 'resume' : 'pause_btn');
   $('pauseBtn').disabled = !!paused && paused.left !== null;
   fill($('kickList'), [players, photos.size], () => players.filter((p) => p.id !== you.id).map((p) => el('li', { className: p.connected ? '' : 'off' },
     face(p.id), el('span', { className: 'grow' }, p.name), el('button', { className: 'go', textContent: t('kick'), onclick: () => kick(p) }))));
@@ -796,6 +796,7 @@ function openTask(index) {
   const task = state.you.tasks[index];
   const station = stationById(task.station);
   taskKey = index;
+  const opened = Date.now();
   $('task').hidden = false;
   $('taskTitle').textContent = `${ICONS[task.kind]} ${t(`task_${task.kind}`)}`;
   $('taskRoom').textContent = roomOf(station);
@@ -814,7 +815,7 @@ function openTask(index) {
     solved = true;
     box.classList.add('solved');
     // The server wants a task open for at least two seconds.
-    setTimeout(report, 900);
+    setTimeout(report, Math.max(900, 2300 - (Date.now() - opened))); // some games can be solved very fast
   } });
 }
 
@@ -912,18 +913,28 @@ $('enter').onclick = () => { send({ type: 'enter', code: $('code').value.trim() 
 $('taskCancel').onclick = () => send({ type: 'cancel' });
 $('sabotage').onclick = () => send({ type: 'sabotage' });
 $('blackout').onclick = () => send({ type: 'blackout' });
-// A two-digit code typed into a field, sent with the button next to it.
-for (const [button, field, type] of [['strike', 'strikeCode', 'strike'], ['shield', 'shieldCode', 'shield'], ['bodySend', 'bodyCode', 'report'], ['darkSend', 'darkCode', 'report']]) {
-  $(button).onclick = () => {
-    const code = $(field).value.trim();
-    if (code.length !== 2) return;
-    send({ type, code });
-    $(field).value = '';
-    $(field).blur();
-  };
+// The same keypad for every role. Digits show as dots and are sent after the second one.
+let typed = '';
+function showDots() { $('padDots').textContent = '●'.repeat(typed.length) + '○'.repeat(2 - typed.length); }
+function closePad() { typed = ''; $('pad').hidden = true; }
+function press(digit) {
+  typed += digit;
+  showDots();
+  if (typed.length < 2) return;
+  send({ type: 'code', code: typed });
+  closePad();
 }
-$('strikeCode').oninput = $('shieldCode').oninput = armDrawer;
-$('report').onclick = () => { reporting = !reporting; render(); };
+$('padKeys').append(...[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n) => el('button', { textContent: n, onclick: () => press(String(n)) })));
+$('padBtn').onclick = () => { typed = ''; showDots(); $('pad').hidden = false; };
+$('padClose').onclick = closePad;
+// During a blackout the only thing left is reporting a body.
+$('darkSend').onclick = () => {
+  const code = $('darkCode').value.trim();
+  if (code.length !== 2) return;
+  send({ type: 'report', code });
+  $('darkCode').value = '';
+  $('darkCode').blur();
+};
 $('meetingBtn').onclick = () => { if (confirm(`${t('call_meeting')}?`)) send({ type: 'meeting' }); };
 for (const b of document.querySelectorAll('.leave')) b.onclick = () => { if (confirm(t('confirm_leave'))) send({ type: 'leave' }); };
 

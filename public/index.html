@@ -73,8 +73,7 @@
     <div class="mapbox"><svg id="map" class="plan" viewBox="0 0 20 28"></svg>
       <div class="zoom"><button id="zoomIn">＋</button><button id="zoomOut">−</button><button id="zoomAll">⤢</button></div></div>
     <button id="secretBtn" class="hold-btn" data-t="secret"></button>
-    <button id="report" data-t="report"></button>
-    <div id="reportBox" class="card row codebar" hidden><input id="bodyCode" inputmode="numeric" maxlength="2" data-ph="body_code"><button id="bodySend" class="primary" data-t="send"></button></div>
+    <button id="padBtn" data-t="enter_code"></button>
     <button id="meetingBtn" data-t="call_meeting"></button>
     <button class="leave" data-t="leave"></button>
     <div id="action"></div>
@@ -83,19 +82,15 @@
 
 <section id="secret" class="overlay" hidden>
   <h2 id="secretRole"></h2><p class="hint" id="secretText"></p>
-  <div id="medicBox" class="card">
-    <b data-t="shield_title"></b>
-    <div class="row codebar"><input id="shieldCode" inputmode="numeric" maxlength="2" data-ph="player_code"><button id="shield" class="primary">🛡️</button></div>
-  </div>
-  <div id="moleBox" class="card mole">
-    <b data-t="strike_title"></b>
-    <div class="row codebar"><input id="strikeCode" inputmode="numeric" maxlength="2" data-ph="player_code"><button id="strike" class="primary"></button></div>
+  <div id="moleBox" class="card">
+    <p class="hint" id="cooldown"></p>
     <button id="blackout"></button>
     <button id="sabotage"></button>
     <b data-t="jokers"></b><div id="jokers"></div>
   </div>
   <button id="secretClose" class="primary" data-t="close"></button>
 </section>
+<section id="pad" class="overlay" hidden><div id="padDots"></div><div id="padKeys"></div><button id="padClose" data-t="close"></button></section>
 <section id="tool" class="overlay" hidden><h2 id="toolTitle"></h2><h1 id="toolLeft"></h1><div id="toolBody"></div><button id="toolClose" data-t="close"></button></section>
 <section id="task" class="overlay" hidden><h2 id="taskTitle"></h2><p class="hint" id="taskRoom"></p><div id="taskBody"></div><button id="taskCancel" data-t="cancel"></button></section>
 <section id="effect" class="overlay" hidden><div id="effectIcon" class="logo"></div><h1 id="effectText"></h1><h1 id="effectLeft"></h1></section>
@@ -108,7 +103,7 @@
 <section id="deaths" class="overlay" hidden><h1 id="deathsTitle"></h1><div id="deathsList"></div><button id="deathsBtn" class="primary" data-t="to_vote"></button></section>
 <section id="dark" class="overlay" hidden><div class="logo">💡</div><h1 data-t="dark"></h1><h1 id="darkLeft"></h1><p class="hint" data-t="dark_hint"></p>
   <div class="row codebar"><input id="darkCode" inputmode="numeric" maxlength="2" data-ph="body_code"><button id="darkSend" class="primary" data-t="send"></button></div></section>
-<section id="corpse" class="overlay" hidden><div class="logo">☠️</div><h1 data-t="corpse"></h1><p data-t="corpse_hint"></p></section>
+<section id="corpse" class="overlay" hidden><div class="logo">☠️</div><h1 data-t="corpse"></h1><div id="corpseCode"></div><p data-t="corpse_hint"></p></section>
 <section id="pause" class="overlay" hidden><h1 id="pauseTitle"></h1><h1 id="pauseCount"></h1><p id="pauseText"></p></section>
 <section id="witness" class="overlay" hidden><div class="logo">🔪</div><h1 id="witnessText"></h1><p id="witnessRoom"></p><button id="witnessBtn" class="primary" data-t="close"></button></section>
 <section id="hostMenu" class="overlay" hidden><h2 data-t="host_tools"></h2><button id="endRound" data-t="end_round"></button><ul id="kickList"></ul><button id="menuClose" class="primary" data-t="close"></button></section>
