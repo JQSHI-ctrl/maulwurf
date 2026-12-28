@@ -78,8 +78,7 @@ function handle(ws, msg) {
     case 'done': game.done(me, now); break;
     case 'arrive': game.arrive(me, now); break;
     case 'look': game.look(me, msg.room, now); break;
-    case 'strike': notice = game.strikeCode(me, msg.code, now) ?? 'kill_ok'; break;
-    case 'shield': game.medic(me, msg.code, now); notice = 'shield_set'; break;
+    case 'code': notice = game.useCode(me, msg.code, now); break;
     case 'report': game.reportCode(me, msg.code, now); break;
     case 'sabotage': game.startSabotage(me, now); break;
     case 'blackout': game.blackout(me, now); break;

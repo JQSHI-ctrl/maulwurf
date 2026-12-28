@@ -27,8 +27,9 @@ Dann die angezeigte Adresse im selben WLAN öffnen. Nur in diesem Fall muss der 
 
 1. Wer zuerst beitritt, ist Host. Er zeichnet die Räume (gleicher Name = ein Raum) und setzt Aufgaben auf die Karte. Der Treffpunkt 🚩 ist freiwillig.
 2. Spiel starten. Alle checken per Knopf in dem Raum ein, in dem sie gerade sind („Unterwegs“ für den Weg). Aufgaben lassen sich nur im eingecheckten Raum öffnen.
-3. Jeder hat oben links einen 2-stelligen Code. Der Maulwurf gibt im Geheimfach den Code des Opfers ein. Dessen Handy zeigt „LEICHE“.
-4. Wer die Leiche findet, tippt „Jemanden gefunden“ und gibt ihren Code ein. Oder man ruft einmal pro Runde eine Versammlung.
+3. Jeder hat oben links groß seinen 2-stelligen Code. „Code eingeben“ sieht bei allen gleich aus: Der Maulwurf
+   schaltet damit aus, der Sanitäter schützt, jeder meldet damit eine Leiche.
+4. Das Handy des Opfers zeigt „LEICHE“ samt Code. Außerdem kann jeder einmal pro Runde eine Versammlung rufen.
 5. Meeting: Wer ist gestorben, wo war ich zuletzt, reden, abstimmen. Danach sind Tote Geister.
 
 Die Bewohner gewinnen mit allen Aufgaben oder wenn der Maulwurf rausgewählt ist. Der Maulwurf gewinnt,

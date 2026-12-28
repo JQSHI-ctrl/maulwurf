@@ -6,7 +6,8 @@ const crypto = require('node:crypto');
 const GRID = { x0: -60, y0: -60, x1: 80, y1: 88, floors: 3 };
 // Mini games a room can be given. `mix` draws a different one each time.
 const GAMES = ['wires', 'card', 'download', 'rocks', 'trash', 'calibrate', 'simon', 'wipe', 'switches', 'numbers', 'slider', 'memory', 'hold',
-  'pairs', 'math', 'plants', 'maze', 'colors', 'screws', 'odd', 'order'];
+  'pairs', 'math', 'plants', 'maze', 'colors', 'screws', 'odd', 'order',
+  'safe', 'laser', 'pipes', 'radio', 'suitcase', 'shadows', 'mosquito', 'lockpick', 'tower', 'clock', 'scale'];
 // `sprint` is the timed run from one room to another.
 const TASKS = ['mix', ...GAMES, 'sprint', 'custom'];
 // Devices can be placed like tasks.
@@ -478,6 +479,17 @@ class Game {
     this.report(p, this.byCode(p, code, now, (q) => !q.alive && q.known, 'err_not_body').id, now);
   }
 
+  // One input for everyone, so typing a code never shows the role: the server decides what it does.
+  useCode(p, code, now) {
+    this.playing();
+    if (!p.alive) fail('err_now');
+    const q = this.all().find((o) => o !== p && o.code === String(code));
+    if (q && !q.alive && q.known) { this.reportCode(p, code, now); return null; }
+    if (q?.alive && p.role === 'mole' && q.role === 'crew') return this.strikeCode(p, code, now) ?? 'code_ok';
+    if (q?.alive && p.special === 'medic' && !p.shieldUsed) { this.medic(p, code, now); return 'code_ok'; }
+    this.byCode(p, code, now, () => false, 'err_wrong_code');
+  }
+
   report(p, targetId, now) {
     this.playing();
     const body = this.players.get(targetId);
@@ -672,7 +684,7 @@ class Game {
       { id: 2, floor: 0, x: 6, y: 23, w: 8, h: 4, name: 'Ziel' }, // where the timed run ends
     ];
     const kinds = [...GAMES, 'sprint', 'custom', ...TOOLS, MEET];
-    const stations = kinds.map((task, i) => ({ id: i + 1, floor: 0, x: 3 + (i % 5) * 3, y: 3 + Math.floor(i / 5) * 3, task, text: '' }));
+    const stations = kinds.map((task, i) => ({ id: i + 1, floor: 0, x: 2 + (i % 8) * 2, y: 3 + Math.floor(i / 8) * 2, task, text: '' }));
     this.setPlan(p, rooms, stations);
     Object.assign(this.settings, { notes: 0, sprint: 30, cooldown: 10 });
     for (let i = 0; i < 3; i++) this.addBot(p, now);
