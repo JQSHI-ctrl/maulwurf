@@ -7,7 +7,7 @@ const GRID = { x0: -60, y0: -60, x1: 80, y1: 88, floors: 3 };
 // Mini games a room can be given. `mix` draws a different one each time.
 const GAMES = ['wires', 'card', 'download', 'rocks', 'trash', 'calibrate', 'simon', 'wipe', 'switches', 'numbers', 'slider', 'memory', 'hold',
   'pairs', 'math', 'plants', 'maze', 'colors', 'screws', 'odd', 'order',
-  'safe', 'laser', 'pipes', 'radio', 'suitcase', 'shadows', 'mosquito', 'lockpick', 'tower', 'clock', 'scale'];
+  'safe', 'laser', 'pipes', 'radio', 'shadows', 'mosquito', 'lockpick', 'tower', 'clock', 'scale'];
 // `sprint` is the timed run from one room to another.
 const TASKS = ['mix', ...GAMES, 'sprint', 'custom'];
 // Devices can be placed like tasks.
