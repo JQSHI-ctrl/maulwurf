@@ -159,6 +159,20 @@ test('blackout: 15 seconds without room info for the crew', () => {
   g.checkin(crew[0], 'bad', 27 * S);
 });
 
+test('one code input: role decides, plain crew only reports', () => {
+  const { g, mole, crew } = setup(5);
+  for (const p of crew) p.special = null;
+  const [a, b, medic] = crew;
+  medic.special = 'medic';
+  err(() => g.useCode(a, b.code, S), 'err_wrong_code');
+  assert.equal(g.useCode(medic, a.code, 2 * S), 'code_ok');
+  assert.equal(g.useCode(mole, a.code, 11 * S), 'err_blocked');
+  assert.equal(g.useCode(mole, b.code, 22 * S), 'code_ok');
+  assert.ok(!b.alive);
+  assert.equal(g.useCode(a, b.code, 23 * S), null);
+  assert.equal(g.phase, 'meeting');
+});
+
 test('medic: one shield, a blocked kill restarts the cooldown', () => {
   const { g, mole, crew } = setup(5);
   const medic = special(crew, 'medic');
@@ -266,7 +280,8 @@ test('test mode: alone, every task but the surprise, house comes back', () => {
   assert.equal(g.phase, 'play');
   const kinds = me.tasks.map((t) => t.kind);
   assert.ok(kinds.includes('sprint') && kinds.includes('custom') && !kinds.includes('mix'));
-  assert.equal(kinds.length, 23);
+  assert.equal(kinds.length, 34);
+  for (const s of g.stations) assert.notEqual(g.zoneOf(s), '~out');
   assert.equal(g.view(me, S).test.length, 3);
   for (const a of ['role:mole', 'role:medic', 'body', 'blackout', 'die', 'revive', 'watch', 'meeting', 'sabotage']) g.testAction(me, a, 5 * S);
   g.tick(500 * S);
