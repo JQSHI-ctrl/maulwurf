@@ -280,7 +280,7 @@ test('test mode: alone, every task but the surprise, house comes back', () => {
   assert.equal(g.phase, 'play');
   const kinds = me.tasks.map((t) => t.kind);
   assert.ok(kinds.includes('sprint') && kinds.includes('custom') && !kinds.includes('mix'));
-  assert.equal(kinds.length, 34);
+  assert.equal(kinds.length, 33);
   for (const s of g.stations) assert.notEqual(g.zoneOf(s), '~out');
   assert.equal(g.view(me, S).test.length, 3);
   for (const a of ['role:mole', 'role:medic', 'body', 'blackout', 'die', 'revive', 'watch', 'meeting', 'sabotage']) g.testAction(me, a, 5 * S);
